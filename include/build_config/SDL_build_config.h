@@ -45,6 +45,9 @@
 #include "SDL_build_config_ios.h"
 #elif defined(SDL_PLATFORM_ANDROID)
 #include "SDL_build_config_android.h"
+#elif defined(SDL_PLATFORM_LINUX)
+/* RDE: Linux built without CMake, as RDE's builder builds SDL (SDL_build_config_linux.h). */
+#include "SDL_build_config_linux.h"
 #else
 /* This is a minimal configuration just to get SDL running on new platforms. */
 #include "SDL_build_config_minimal.h"

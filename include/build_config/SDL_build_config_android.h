@@ -139,6 +139,18 @@
 #define HAVE_LOCALTIME_R 1
 #define HAVE_SYSCONF 1
 #define HAVE_CLOCK_GETTIME 1
+/* RDE: sem_timedwait, which bionic has at every API level (the NDK's semaphore.h does not guard it). Without it
+   SDL_WaitSemaphoreTimeoutNS waits out a finite timeout by trying the semaphore every 100 ns (thread/pthread/
+   SDL_syssem.c), a busy loop: SDL_WaitEventTimeout on Android sleeps through it, and a render-on-demand app on a still
+   screen used 106% of a core (Galaxy Tab S6 Lite, 2026-10-19). Linux's config, the same pthread semaphores, has it. */
+#define HAVE_SEM_TIMEDWAIT 1
+
+/* RDE: SDL_RDE_BUILD is defined by RDE's builder for the SDL it compiles into its engine. Under it the platform
+   configs leave out what RDE does not use (SDL's audio, as RDE plays sound through miniaudio; HIDAPI; OpenGL ES) and
+   stop where RDE cannot run. Every other build of this fork is SDL's as it was. */
+#if defined(SDL_RDE_BUILD) && !defined(SDL_AUDIO_DISABLED)
+#define SDL_AUDIO_DISABLED
+#endif
 
 /* Enable various audio drivers */
 #ifndef SDL_AUDIO_DISABLED
@@ -149,7 +161,13 @@
 /* Enable various input drivers */
 #ifndef SDL_JOYSTICK_DISABLED
 #define SDL_JOYSTICK_ANDROID 1
+/* RDE: no HIDAPI under SDL_RDE_BUILD. With it, SDL's driver table references every SDL_hidapi_*.c driver, all of which
+   must then be compiled into libSDL3.so; RDE's source list does not hold the full set, and the library failed to
+   dlopen on an undefined SDL_HIDAPI_Driver* symbol. Controllers still work through Java's InputDevice
+   (SDL_JOYSTICK_ANDROID); only USB/BT HID gamepads are dropped. */
+#ifndef SDL_RDE_BUILD
 #define SDL_JOYSTICK_HIDAPI 1
+#endif
 #define SDL_JOYSTICK_VIRTUAL 1
 #endif /* SDL_JOYSTICK_DISABLED */
 #ifndef SDL_HAPTIC_DISABLED
@@ -190,6 +208,9 @@
 /* Enable Vulkan support */
 #if defined(__ARM_ARCH) && __ARM_ARCH < 7
 /* Android does not support Vulkan in native code using the "armeabi" ABI. */
+#ifdef SDL_RDE_BUILD
+#error RDE draws through SDL_gpu's Vulkan backend, which the armeabi ABI does not have: build for armeabi-v7a or arm64-v8a.
+#endif
 #else
 #define SDL_VIDEO_VULKAN 1
 #define SDL_VIDEO_RENDER_VULKAN 1

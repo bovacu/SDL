@@ -134,8 +134,14 @@
 #define HAVE_SYSCTLBYNAME 1
 #define HAVE_O_CLOEXEC 1
 
+/* RDE: SDL_RDE_BUILD is defined by RDE's builder for the SDL it compiles into its engine. Under it the platform
+   configs leave out what RDE does not use (SDL's audio, as RDE plays sound through miniaudio; HIDAPI; OpenGL ES) and
+   stop where RDE cannot run. Every other build of this fork is SDL's as it was. */
+
 /* enable iPhone version of Core Audio driver */
+#ifndef SDL_RDE_BUILD
 #define SDL_AUDIO_DRIVER_COREAUDIO 1
+#endif
 /* Enable the dummy audio driver (src/audio/dummy/\*.c) */
 #define SDL_AUDIO_DRIVER_DUMMY 1
 
@@ -145,6 +151,13 @@
 /* Enable joystick support */
 /* Only enable HIDAPI support if you want to support Steam Controllers on iOS and tvOS */
 /*#define SDL_JOYSTICK_HIDAPI 1*/
+/* RDE: no HIDAPI at all under SDL_RDE_BUILD. Its iOS backend (src/hidapi/ios/hid.m) exists only for Steam Controllers
+   over Bluetooth LE, which the line above leaves off, but it still references CBCentralManager: App Store Connect then
+   refuses an app with no NSBluetoothAlwaysUsageDescription (ITMS-90683), for a feature it does not have. Disabled,
+   hid.m compiles to nothing. Controllers keep working through MFi (GameController). */
+#ifdef SDL_RDE_BUILD
+#define SDL_HIDAPI_DISABLED 1
+#endif
 #define SDL_JOYSTICK_MFI 1
 #define SDL_JOYSTICK_VIRTUAL 1
 
@@ -175,8 +188,8 @@
 #define SDL_VIDEO_DRIVER_UIKIT 1
 #define SDL_VIDEO_DRIVER_DUMMY 1
 
-/* Enable OpenGL ES */
-#if !TARGET_OS_MACCATALYST && !TARGET_OS_VISION
+/* Enable OpenGL ES (RDE: not under SDL_RDE_BUILD) */
+#if !TARGET_OS_MACCATALYST && !TARGET_OS_VISION && !defined(SDL_RDE_BUILD)
 #define SDL_VIDEO_OPENGL_ES2 1
 #define SDL_VIDEO_OPENGL_ES 1
 #define SDL_VIDEO_RENDER_OGL_ES2 1

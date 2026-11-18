@@ -213,12 +213,18 @@ typedef unsigned int uintptr_t;
 #endif /* _MSC_VER */
 #endif
 
+/* RDE: SDL_RDE_BUILD is defined by RDE's builder for the SDL it compiles into its engine. Under it the platform
+   configs leave out what RDE does not use (SDL's audio, as RDE plays sound through miniaudio; HIDAPI; OpenGL ES) and
+   stop where RDE cannot run. Every other build of this fork is SDL's as it was. */
+
 /* Enable various audio drivers */
+#ifndef SDL_RDE_BUILD
 #if defined(HAVE_MMDEVICEAPI_H) && defined(HAVE_AUDIOCLIENT_H)
 #define SDL_AUDIO_DRIVER_WASAPI 1
 #endif
 #define SDL_AUDIO_DRIVER_DSOUND 1
 #define SDL_AUDIO_DRIVER_DISK 1
+#endif
 #define SDL_AUDIO_DRIVER_DUMMY 1
 
 /* Enable various input drivers */

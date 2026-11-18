@@ -149,9 +149,15 @@
 
 #define HAVE_GCC_ATOMICS 1
 
+/* RDE: SDL_RDE_BUILD is defined by RDE's builder for the SDL it compiles into its engine. Under it the platform
+   configs leave out what RDE does not use (SDL's audio, as RDE plays sound through miniaudio; HIDAPI; OpenGL ES) and
+   stop where RDE cannot run. Every other build of this fork is SDL's as it was. */
+
 /* Enable various audio drivers */
+#ifndef SDL_RDE_BUILD
 #define SDL_AUDIO_DRIVER_COREAUDIO 1
 #define SDL_AUDIO_DRIVER_DISK 1
+#endif
 #define SDL_AUDIO_DRIVER_DUMMY 1
 
 /* Enable various input drivers */
@@ -211,7 +217,9 @@
 #endif
 
 #define SDL_VIDEO_RENDER_OGL 1
+#ifndef SDL_RDE_BUILD
 #define SDL_VIDEO_RENDER_OGL_ES2 1
+#endif
 
 /* Metal only supported on 64-bit architectures with 10.11+ */
 #if TARGET_RT_64_BIT && (MAC_OS_X_VERSION_MAX_ALLOWED >= 101100)
@@ -225,7 +233,9 @@
 /* Enable OpenGL support */
 #define SDL_VIDEO_OPENGL 1
 #define SDL_VIDEO_OPENGL_ES2 1
+#ifndef SDL_RDE_BUILD
 #define SDL_VIDEO_OPENGL_EGL 1
+#endif
 #define SDL_VIDEO_OPENGL_CGL 1
 #define SDL_VIDEO_OPENGL_GLX 1
 
