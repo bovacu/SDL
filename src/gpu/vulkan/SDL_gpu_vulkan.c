@@ -10561,6 +10561,38 @@ static VulkanFenceHandle *VULKAN_INTERNAL_AcquireFenceFromPool(
     return handle;
 }
 
+// RDE: the memory allocations left with no region in use, freed. Called right AFTER the pending destroys (at a submit,
+// after a fence wait and after a wait for the device), which are what empties them: it ran only at a submit and BEFORE
+// its destroys, so what a submit or a wait destroyed kept its memory (an allocation's struct and region arrays, and the
+// VkDeviceMemory) until the next submit — one submit late at every unload, which the engine tests' leak gate, settling
+// with one submit and wait, read as +5 a pass (asset_groups, hostile_assets; 2026-11-18). Caller holds submitLock.
+static void VULKAN_INTERNAL_FreeEmptyAllocations(
+    VulkanRenderer *renderer)
+{
+    if (!renderer->checkEmptyAllocations) {
+        return;
+    }
+
+    SDL_LockMutex(renderer->allocatorLock);
+
+    for (Uint32 i = 0; i < VK_MAX_MEMORY_TYPES; i += 1) {
+        VulkanMemorySubAllocator *allocator = &renderer->memoryAllocator->subAllocators[i];
+
+        for (Sint32 j = allocator->allocationCount - 1; j >= 0; j -= 1) {
+            if (allocator->allocations[j]->usedRegionCount == 0) {
+                VULKAN_INTERNAL_DeallocateMemory(
+                    renderer,
+                    allocator,
+                    j);
+            }
+        }
+    }
+
+    renderer->checkEmptyAllocations = false;
+
+    SDL_UnlockMutex(renderer->allocatorLock);
+}
+
 static void VULKAN_INTERNAL_PerformPendingDestroys(
     VulkanRenderer *renderer)
 {
@@ -10803,6 +10835,7 @@ static bool VULKAN_WaitForFences(
     }
 
     VULKAN_INTERNAL_PerformPendingDestroys(renderer);
+    VULKAN_INTERNAL_FreeEmptyAllocations(renderer);   // RDE: what the destroys emptied (see there)
 
     SDL_UnlockMutex(renderer->submitLock);
 
@@ -10836,6 +10869,7 @@ static bool VULKAN_Wait(
     }
 
     VULKAN_INTERNAL_PerformPendingDestroys(renderer);
+    VULKAN_INTERNAL_FreeEmptyAllocations(renderer);   // RDE: what the destroys emptied (see there)
 
     SDL_UnlockMutex(renderer->submitLock);
 
@@ -10881,10 +10915,16 @@ static bool VULKAN_Submit(
     VkPipelineStageFlags waitStages[MAX_PRESENT_COUNT];
     Uint32 swapchainImageIndex;
     VulkanTextureSubresource *swapchainTextureSubresource;
-    VulkanMemorySubAllocator *allocator;
-    bool performCleanups =
+    // RDE: the cleanups (finished command buffers back to their pool, released resources destroyed, empty memory
+    // freed) run at EVERY submit, as the D3D12 and Metal backends' do. They ran only at a submit that took a swapchain
+    // image, or with no window claimed: a claimed window that never presents (RDE's windowless runs, its tests) left
+    // every command buffer, transfer buffer and fence of every frame and readback live but for the few a fence wait
+    // cleaned, and the engine tests' leak gate failed nearly every group on Vulkan (+5 a readback, +744 a smoke pass;
+    // 2026-11-18). The defragmentation, which records into the command buffer submitted, keeps SDL's condition.
+    const bool performDefrag =
         (renderer->claimedWindowCount > 0 && vulkanCommandBuffer->swapchainRequested) ||
         renderer->claimedWindowCount == 0;
+    const bool performCleanups = true;
 
     SDL_LockMutex(renderer->submitLock);
 
@@ -10907,7 +10947,7 @@ static bool VULKAN_Submit(
             swapchainTextureSubresource);
     }
 
-    if (performCleanups &&
+    if (performDefrag &&
         renderer->allocationsToDefragCount > 0 &&
         !renderer->defragInProgress) {
         if (!VULKAN_INTERNAL_DefragmentMemory(renderer, vulkanCommandBuffer))
@@ -11014,28 +11054,8 @@ static bool VULKAN_Submit(
             }
         }
 
-        if (renderer->checkEmptyAllocations) {
-            SDL_LockMutex(renderer->allocatorLock);
-
-            for (Uint32 i = 0; i < VK_MAX_MEMORY_TYPES; i += 1) {
-                allocator = &renderer->memoryAllocator->subAllocators[i];
-
-                for (Sint32 j = allocator->allocationCount - 1; j >= 0; j -= 1) {
-                    if (allocator->allocations[j]->usedRegionCount == 0) {
-                        VULKAN_INTERNAL_DeallocateMemory(
-                            renderer,
-                            allocator,
-                            j);
-                    }
-                }
-            }
-
-            renderer->checkEmptyAllocations = false;
-
-            SDL_UnlockMutex(renderer->allocatorLock);
-        }
-
         VULKAN_INTERNAL_PerformPendingDestroys(renderer);
+        VULKAN_INTERNAL_FreeEmptyAllocations(renderer);   // RDE: after the destroys (see there)
     }
 
     // Mark command buffer as submitted

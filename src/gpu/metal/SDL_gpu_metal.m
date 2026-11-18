@@ -1816,12 +1816,19 @@ static void METAL_UploadToTexture(
 
         MetalTexture *metalTexture = METAL_INTERNAL_PrepareTextureForWrite(renderer, textureContainer, cycle);
 
+        // RDE: the transfer's pixels_per_row and rows_per_layer are honoured, as METAL_DownloadFromTexture, Vulkan and
+        // D3D12 honour them. Every upload was read as packed (rows of the region's width, slices of its height), so
+        // rows staged at a larger pitch came out sheared: each row read from where the row before ended, padding
+        // included (tests/unit_tests/test_gpu_upload.c).
+        const Uint32 pixelsPerRow = source->pixels_per_row != 0 ? source->pixels_per_row : destination->w;
+        const Uint32 rowsPerLayer = source->rows_per_layer != 0 ? source->rows_per_layer : destination->h;
+
         [metalCommandBuffer->blitEncoder
                  copyFromBuffer:bufferContainer->activeBuffer->handle
                    sourceOffset:source->offset
-              sourceBytesPerRow:BytesPerRow(destination->w, textureContainer->header.info.format)
+              sourceBytesPerRow:BytesPerRow(pixelsPerRow, textureContainer->header.info.format)
             // sourceBytesPerImage expects the stride between 2D images (slices) of a 3D texture, not the size of the entire region
-            sourceBytesPerImage:SDL_CalculateGPUTextureFormatSize(textureContainer->header.info.format, destination->w, destination->h, 1)
+            sourceBytesPerImage:SDL_CalculateGPUTextureFormatSize(textureContainer->header.info.format, pixelsPerRow, rowsPerLayer, 1)
                      sourceSize:MTLSizeMake(destination->w, destination->h, destination->d)
                       toTexture:metalTexture->handle
                destinationSlice:destination->layer

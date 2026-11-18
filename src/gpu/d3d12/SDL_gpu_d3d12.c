@@ -1218,6 +1218,7 @@ struct D3D12TextureDownload
     D3D12Buffer *temporaryBuffer;
     Uint32 width;
     Uint32 height;
+    Uint32 regionHeight; // RDE: the rows copied back into each slice (height is the slice's rows, rows_per_layer)
     Uint32 depth;
     Uint32 bufferOffset;
     Uint32 bytesPerRow;
@@ -3142,7 +3143,17 @@ static void D3D12_INTERNAL_ConvertVertexInputState(
 {
     for (Uint32 i = 0; i < vertexInputState.num_vertex_attributes; i += 1) {
         SDL_GPUVertexAttribute attribute = vertexInputState.vertex_attributes[i];
-        SDL_GPUVertexInputRate inputRate = vertexInputState.vertex_buffer_descriptions[attribute.buffer_slot].input_rate;
+
+        // RDE: the attribute's buffer description is the one whose .slot is its buffer_slot, as the Metal and Vulkan
+        // backends find it. Indexing the descriptions by the slot reads beside or past them when a pipeline leaves out
+        // a stream (slots 0 and 2: [slot 0, slot 2]), and the input class comes from memory never written.
+        SDL_GPUVertexInputRate inputRate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+        for (Uint32 j = 0; j < vertexInputState.num_vertex_buffers; j += 1) {
+            if (vertexInputState.vertex_buffer_descriptions[j].slot == attribute.buffer_slot) {
+                inputRate = vertexInputState.vertex_buffer_descriptions[j].input_rate;
+                break;
+            }
+        }
 
         desc[i].SemanticName = semantic;
         desc[i].SemanticIndex = attribute.location;
@@ -6101,10 +6112,15 @@ static void D3D12_UploadToTexture(
             SDL_LogWarn(SDL_LOG_CATEGORY_GPU, "Texture upload offset not aligned to 512 bytes! This is suboptimal on D3D12!");
         }
     } else {
+        // RDE: D3D12 steps the slices of a footprint by RowPitch * Height, so the footprint is rows_per_layer tall, as
+        // the transfer is, and the box takes the region's rows from each slice. It was the region's height: where the
+        // device copies at any pitch (UnrestrictedBufferTextureCopyPitchSupported) and nothing was realigned, every
+        // slice but the first was read from the rows before it (tests/unit_tests/test_gpu_upload.c).
+        const D3D12_BOX sourceBox = { 0, 0, 0, destination->w, destination->h, destination->d };
         sourceLocation.pResource = transferBufferContainer->activeBuffer->handle;
         sourceLocation.PlacedFootprint.Offset = source->offset;
         sourceLocation.PlacedFootprint.Footprint.Width = destination->w;
-        sourceLocation.PlacedFootprint.Footprint.Height = destination->h;
+        sourceLocation.PlacedFootprint.Footprint.Height = rowsPerSlice;
         sourceLocation.PlacedFootprint.Footprint.Depth = destination->d;
 
         ID3D12GraphicsCommandList_CopyTextureRegion(
@@ -6114,7 +6130,7 @@ static void D3D12_UploadToTexture(
             destination->y,
             destination->z,
             &sourceLocation,
-            NULL);
+            rowsPerSlice != destination->h ? &sourceBox : NULL);
     }
 
     D3D12_INTERNAL_TextureSubresourceTransitionToDefaultUsage(
@@ -6338,7 +6354,10 @@ static void D3D12_DownloadFromTexture(
     sourceLocation.SubresourceIndex = sourceSubresource->index;
     sourceLocation.pResource = sourceSubresource->parent->resource;
 
-    D3D12_BOX sourceBox = { source->x, source->y, source->z, source->x + source->w, source->y + rowsPerSlice, source->z + source->d };
+    // RDE: the region's rows (source->h). The footprint below is rows_per_layer tall, which steps its slices as the
+    // transfer's; a box that tall read rows of the texture past the region (past the texture, at its bottom edge), and
+    // a device that copies at any pitch put them in the transfer's padding (tests/unit_tests/test_gpu_upload.c).
+    D3D12_BOX sourceBox = { source->x, source->y, source->z, source->x + source->w, source->y + source->h, source->z + source->d };
 
     destinationLocation.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     destinationLocation.PlacedFootprint.Footprint.Format = SDLToD3D12_TextureFormat[sourceContainer->header.info.format];
@@ -6371,6 +6390,7 @@ static void D3D12_DownloadFromTexture(
         textureDownload->bufferOffset = destination->offset;
         textureDownload->width = source->w;
         textureDownload->height = rowsPerSlice;
+        textureDownload->regionHeight = source->h;
         textureDownload->depth = source->d;
         textureDownload->bytesPerRow = rowPitch;
         textureDownload->bytesPerDepthSlice = rowPitch * rowsPerSlice;
@@ -7775,11 +7795,14 @@ static bool D3D12_INTERNAL_CopyTextureDownload(
 
     CHECK_D3D12_ERROR_AND_RETURN("Failed to map destination buffer", false);
 
+    // RDE: a slice of the temporary buffer is height rows of alignedBytesPerRow; it was stepped by height BYTES, and
+    // every slice but the first of a 3D download came back from the wrong place. Only the region's rows are copied:
+    // the rest of each slice is the transfer's padding, which the copy never wrote (tests/unit_tests/test_gpu_upload.c).
     for (Uint32 sliceIndex = 0; sliceIndex < download->depth; sliceIndex += 1) {
-        for (Uint32 rowIndex = 0; rowIndex < download->height; rowIndex += 1) {
+        for (Uint32 rowIndex = 0; rowIndex < download->regionHeight; rowIndex += 1) {
             SDL_memcpy(
                 destPtr + download->bufferOffset + (sliceIndex * download->bytesPerDepthSlice) + (rowIndex * download->bytesPerRow),
-                sourcePtr + (sliceIndex * download->height) + (rowIndex * download->alignedBytesPerRow),
+                sourcePtr + (sliceIndex * download->height * download->alignedBytesPerRow) + (rowIndex * download->alignedBytesPerRow),
                 download->bytesPerRow);
         }
     }
