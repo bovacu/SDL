@@ -664,7 +664,9 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeSetupJNI)(JNIEnv *env, jclass cl
 
     mActivityClass = (jclass)((*env)->NewGlobalRef(env, cls));
 
-    midGetContext = (*env)->GetStaticMethodID(env, mActivityClass, "getContext", "()Landroid/app/Activity;");
+    // RDE: getContextOrApp, not getContext — a process with no activity (the
+    // background job) still has an application Context for assets and files.
+    midGetContext = (*env)->GetStaticMethodID(env, mActivityClass, "getContextOrApp", "()Landroid/content/Context;");
     midGetDeviceFormFactor = (*env)->GetStaticMethodID(env, mActivityClass, "getDeviceFormFactor", "()Ljava/lang/String;");
     midGetManifestEnvironmentVariables = (*env)->GetStaticMethodID(env, mActivityClass, "getManifestEnvironmentVariables", "()Z");
     midIsAndroidTV = (*env)->GetStaticMethodID(env, mActivityClass, "isAndroidTV", "()Z");
@@ -2296,17 +2298,6 @@ static const char *GetAssetPath(const char *path)
     return path;
 }
 
-static const char *GetAssetPath(const char *path)
-{
-    if (path && path[0] == '.' && path[1] == '/') {
-        path += 2;
-        while (*path == '/') {
-            ++path;
-        }
-    }
-    return path;
-}
-
 // See SDLActivity.java for constants.
 #define COMMAND_SET_KEEP_SCREEN_ON 5
 
@@ -3399,6 +3390,10 @@ int Android_JNI_GetPowerInfo(int *plugged, int *charged, int *battery, int *seco
 }
 #endif // !SDL_POWER_DISABLED
 
+void* SDL_AndroidGetNativeWindow(void) {
+    return Android_JNI_GetNativeWindow();
+}
+
 #ifndef SDL_JOYSTICK_DISABLED
 void Android_JNI_DetectDevices(void)
 {
@@ -3725,30 +3720,86 @@ bool Android_JNI_ShowFileDialog(
 
     return true;
 }
+#endif // !SDL_DIALOG_DISABLED
 
-bool SDL_ShowAndroidToast(const char *message, int duration, int gravity, int xOffset, int yOffset)
+void Android_JNI_SetBackButtonTrapActive(bool enabled)
 {
-    return Android_JNI_ShowToast(message, duration, gravity, xOffset, yOffset);
-}
-
-void* SDL_AndroidGetNativeWindow(void) {
-    return Android_JNI_GetNativeWindow();
-}
-
-void Android_JNI_GetManifestEnvironmentVariables(void)
-{
-    if (!mActivityClass || !midGetManifestEnvironmentVariables) {
-        __android_log_print(ANDROID_LOG_WARN, "SDL", "Request to get environment variables before JNI is ready");
+    if (!midSetBackButtonTrapEnabled) {
         return;
     }
 
-    if (!bHasEnvironmentVariables) {
-        JNIEnv *env = Android_JNI_GetEnv();
-        bool ret = (*env)->CallStaticBooleanMethod(env, mActivityClass, midGetManifestEnvironmentVariables);
-        if (ret) {
-            bHasEnvironmentVariables = true;
+    JNIEnv *env = Android_JNI_GetEnv();
+    (*env)->CallStaticVoidMethod(env, mActivityClass, midSetBackButtonTrapEnabled, enabled);
+}
+
+AAssetManager* Android_JNI_GetAssetManager(void)
+{
+    if (!asset_manager) {
+        Internal_Android_Create_AssetManager();
+        if (!asset_manager) {
+            SDL_SetError("Couldn't create asset manager");
+            return NULL;
         }
     }
+
+    return asset_manager;
+}
+
+char *Android_JNI_GetDeviceID(void) {
+    // NOTE: android.os.Build.SERIAL is unusable on Android 8.0+ (API 26): it
+    // returns the literal string "unknown" for any app that doesn't hold the
+    // privileged READ_PRIVILEGED_PHONE_STATE permission (a signature/system
+    // permission a normal app cannot obtain), and is fully unavailable from
+    // API 29. Use Settings.Secure.ANDROID_ID instead — a stable 64-bit id
+    // scoped to (signing key, user, device), the recommended non-advertising
+    // device identifier.
+    //
+    // Runs inside a LocalReferenceHolder scope: it bumps the s_active counter
+    // that Android_JNI_ExceptionOccurred asserts on, and its Cleanup pops the
+    // JNI local frame (auto-freeing every local ref created below).
+    struct LocalReferenceHolder refs = LocalReferenceHolder_Setup(SDL_FUNCTION);
+    char *deviceIdStr = NULL;
+    JNIEnv *env = Android_JNI_GetEnv();
+    if (!LocalReferenceHolder_Init(&refs, env)) {
+        LocalReferenceHolder_Cleanup(&refs);
+        return SDL_strdup("");
+    }
+
+    // context = SDLActivity.getContext();  (an Activity is-a Context)
+    jobject context = (*env)->CallStaticObjectMethod(env, mActivityClass, midGetContext);
+    if (!context) {
+        LocalReferenceHolder_Cleanup(&refs);
+        return SDL_strdup("");
+    }
+
+    // resolver = context.getContentResolver();
+    jmethodID midGetContentResolver = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, context),
+        "getContentResolver", "()Landroid/content/ContentResolver;");
+    jobject resolver = (*env)->CallObjectMethod(env, context, midGetContentResolver);
+
+    // id = Settings.Secure.getString(resolver, Settings.Secure.ANDROID_ID);
+    if (resolver) {
+        jclass secureClass = (*env)->FindClass(env, "android/provider/Settings$Secure");
+        if (secureClass) {
+            jfieldID androidIdField = (*env)->GetStaticFieldID(env, secureClass,
+                "ANDROID_ID", "Ljava/lang/String;");
+            jstring androidIdKey = (jstring)(*env)->GetStaticObjectField(env, secureClass, androidIdField);
+            jmethodID midGetString = (*env)->GetStaticMethodID(env, secureClass,
+                "getString", "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;");
+            jstring androidId = (jstring)(*env)->CallStaticObjectMethod(env, secureClass, midGetString, resolver, androidIdKey);
+
+            if (!Android_JNI_ExceptionOccurred(false) && androidId) {
+                const char *utf = (*env)->GetStringUTFChars(env, androidId, NULL);
+                if (utf) {
+                    deviceIdStr = SDL_strdup(utf);
+                    (*env)->ReleaseStringUTFChars(env, androidId, utf);
+                }
+            }
+        }
+    }
+
+    LocalReferenceHolder_Cleanup(&refs);
+    return (!deviceIdStr) ? SDL_strdup("") : deviceIdStr;
 }
 
 #endif // SDL_PLATFORM_ANDROID

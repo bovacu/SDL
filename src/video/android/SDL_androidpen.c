@@ -82,6 +82,22 @@ void Android_OnPen(SDL_Window *window, int pen_id_in, SDL_PenDeviceType device_t
         break;
 
     case ACTION_CANCEL:
+        // RDE: a cancelled contact (the system took the pen mid-stroke: a gesture, a window over the app) lifts the tip
+        // first, as the iOS backend's touchesCancelled does (pencilReleased). Upstream only leaves proximity here, so the
+        // pen stayed DOWN in SDL's state: no PEN_UP was ever sent, its mouse and touch echoes stayed pressed, and its
+        // next contact sent no PEN_DOWN (SDL thought it still down) while its moves still came, joined to the old stroke.
+        // Only a tip that is down is lifted, with the eraser state it has: SendPenTouch also sends for an eraser change.
+        // The lift and the leaving carry ONE time: that is how the engine tells a contact the system took from a lift
+        // (two samples, each with its own time), and so whose Back follows (rde_ui.c, THE PEN AND THE GESTURE STRIPS).
+        {
+            const Uint64 taken_at = SDL_GetTicksNS();
+            if (current & SDL_PEN_INPUT_DOWN) {
+                SDL_SendPenTouch(taken_at, pen, window, (current & SDL_PEN_INPUT_ERASER_TIP) != 0, false);
+            }
+            SDL_SendPenProximity(taken_at, pen, window, false, false);
+        }
+        break;
+
     case ACTION_HOVER_EXIT:  // strictly speaking, this can mean both "proximity out" and "left the View" but close enough.
         SDL_SendPenProximity(0, pen, window, false, false);
         break;

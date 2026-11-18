@@ -598,7 +598,7 @@ extern SDL_DECLSPEC bool SDLCALL SDL_RequestAndroidPermission(const char *permis
  */
 extern SDL_DECLSPEC bool SDLCALL SDL_ShowAndroidToast(const char *message, int duration, int gravity, int xoffset, int yoffset);
 
-extern DECLSPEC void* SDLCALL SDL_AndroidGetNativeWindow(void);
+extern SDL_DECLSPEC void* SDLCALL SDL_AndroidGetNativeWindow(void);
 
 /**
  * Send a user command to SDLActivity.

@@ -77,8 +77,10 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         mIsSurfaceReady = false;
     }
 
+    // RDE: pause and resume no longer stop and start SDL's accelerometer listener (onSensorChanged, below): RDE never
+    // starts it (see SDLActivity's mRdeDisplayListener, which took over the rotation it tracked). An app that wants
+    // motion opens the sensor itself (rde_sensor_open: SDL's native sensors), for the time it needs it.
     protected void handlePause() {
-        enableSensor(Sensor.TYPE_ACCELEROMETER, false);
     }
 
     protected void handleResume() {
@@ -88,7 +90,6 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         setOnApplyWindowInsetsListener(this);
         setOnKeyListener(this);
         setOnTouchListener(this);
-        enableSensor(Sensor.TYPE_ACCELEROMETER, true);
     }
 
     protected Surface getNativeSurface() {

@@ -54,11 +54,34 @@ public class SDLDummyEdit extends View implements View.OnKeyListener
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
-        ic = new SDLInputConnection(this, true);
+        SDLInputConnection sdlIc = new SDLInputConnection(this, true);
+        ic = sdlIc;
 
-        outAttrs.inputType = input_type;
+        // RDE's type for the field, not SDL's: see RdeIme.connectionInputType.
+        outAttrs.inputType = RdeIme.connectionInputType(this, input_type);
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI |
                               EditorInfo.IME_FLAG_NO_FULLSCREEN /* API 11 */;
+
+        // RDE: tell the IME what the field says and where the cursor is.
+        //
+        // Without this the keyboard is handed an empty editable and a selection of
+        // (-1, -1) — "cursor position unknown" — and every IME that builds a
+        // suggestion strip needs both. That is why no suggestions ever appeared:
+        // not a flag, nothing to suggest FROM.
+        //
+        // The window comes from the focused rde_ui_text_editor, pushed over JNI on
+        // focus and on edit. Seeding the connection's editable with it also means
+        // the IME's own reads — getTextBeforeCursor, getExtractedText — return the
+        // real text rather than an empty buffer.
+        String before = RdeIme.textBeforeCursor();
+        String after  = RdeIme.textAfterCursor();
+
+        sdlIc.rdeSeed(before, after);
+
+        outAttrs.initialSelStart  = before.length();
+        outAttrs.initialSelEnd    = before.length();
+        outAttrs.initialCapsMode  = sdlIc.getCursorCapsMode(outAttrs.inputType);
+        outAttrs.imeOptions       = RdeIme.applyImeOptions(outAttrs.imeOptions);
 
         return ic;
     }

@@ -30,6 +30,8 @@ extern "C" {
 /* *INDENT-ON* */
 #endif
 
+#include <android/asset_manager_jni.h>   // (RDE: Android_JNI_GetAssetManager, below)
+
 #ifndef SDL_AUDIO_DISABLED
 // Audio support
 #include "../../audio/SDL_sysaudio.h"
@@ -65,7 +67,6 @@ void Android_JNI_SetBackButtonTrapActive(bool enabled);
 #ifndef SDL_VIDEO_DISABLED
 #include <EGL/eglplatform.h>
 #include <android/native_window_jni.h>
-#include <android/asset_manager_jni.h>
 
 // Interface from the SDL library into the Android Java activity
 extern void Android_JNI_SetActivityTitle(const char *title);
@@ -166,9 +167,13 @@ char *SDL_GetAndroidPackageName(void);  // this is a SDL_malloc'd string the cal
 
 #ifndef SDL_DIALOG_DISABLED
 // File Dialogs
-bool Android_JNI_ShowFileDialog(SDL_DialogFileCallback callback, void *userdata,
-    const SDL_DialogFileFilter *filters, int nfilters, SDL_FileDialogType type,
-    bool multiple, const char *initialPath);
+bool Android_JNI_ShowFileDialog(SDL_DialogFileCallback callback, void *userdata, const SDL_DialogFileFilter *filters,
+    int nfilters, SDL_FileDialogType type, bool multiple, const char *initialPath);
+#endif // !SDL_DIALOG_DISABLED
+
+// RDE custom functions
+extern AAssetManager* Android_JNI_GetAssetManager(void);
+extern char *Android_JNI_GetDeviceID(void);
 
 // Ends C function definitions when using C++
 #ifdef __cplusplus

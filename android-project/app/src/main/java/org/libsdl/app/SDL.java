@@ -89,6 +89,18 @@ public class SDL {
         return mContext;
     }
 
+    // RDE: the application Context of a process with no activity (the background
+    // job). See SDLActivity.getContextOrApp, which is what native code reads.
+    static public void setAppContext(Context context) {
+        mAppContext = context;
+    }
+
+    static public Context getAppContext() {
+        return mAppContext;
+    }
+
+    static Context mAppContext;
+
     static void loadLibrary(String libraryName) throws UnsatisfiedLinkError, SecurityException, NullPointerException {
         loadLibrary(libraryName, mContext);
     }

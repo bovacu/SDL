@@ -18,7 +18,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
-import android.hardware.Sensor;
+import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -219,6 +219,27 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
     protected static int mCurrentRotation;
     protected static Locale mCurrentLocale;
+
+    // RDE: a rotation of the display, from the display itself — including the 180° turns that bring no configuration
+    // change. Called on the UI thread (the main looper), for any change of the display: only a new rotation goes on.
+    private final DisplayManager.DisplayListener mRdeDisplayListener = new DisplayManager.DisplayListener() {
+        @Override
+        public void onDisplayAdded(int displayId) {
+        }
+
+        @Override
+        public void onDisplayRemoved(int displayId) {
+        }
+
+        @Override
+        public void onDisplayChanged(int displayId) {
+            int rotation = getCurrentRotation();
+            if (rotation != mCurrentRotation) {
+                mCurrentRotation = rotation;
+                onNativeRotationChanged(rotation);
+            }
+        }
+    };
 
     // Handle the state of the native layer
     public enum NativeState {
@@ -512,6 +533,14 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             SDLActivity.onNativeRotationChanged(mCurrentRotation);
         }
 
+        // RDE: later rotations, as the display reports them (mRdeDisplayListener). SDL heard them inside its
+        // accelerometer listener (SDLSurface.onSensorChanged), which ran at 50 Hz on the UI thread for every app
+        // (about 4% of a core on a tablet whose screen stands still); RDE starts no such listener.
+        DisplayManager rdeDisplays = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        if (rdeDisplays != null) {
+            rdeDisplays.registerDisplayListener(mRdeDisplayListener, null);
+        }
+
         try {
             if (Build.VERSION.SDK_INT < 24 /* Android 7.0 (N) */) {
                 mCurrentLocale = getContext().getResources().getConfiguration().locale;
@@ -744,6 +773,11 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         SDLAudioManager.release(this);
 
+        DisplayManager rdeDisplays = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        if (rdeDisplays != null) {
+            rdeDisplays.unregisterDisplayListener(mRdeDisplayListener);
+        }
+
         if (SDLActivity.mBrokenLibraries) {
            super.onDestroy();
            return;
@@ -966,13 +1000,13 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             if (readyToRun) {
                 if (mSDLThread == null) {
                     // This is the entry point to the C app.
-                    // Start up the C app thread and enable sensor input for the first time
-                    // FIXME: Why aren't we enabling sensor input at start?
+                    // Start up the C app thread.
+                    // RDE: and NOT the accelerometer listener SDL started here. Its readings reached nothing (SDL 3
+                    // reads sensors natively: an app that wants motion opens one, rde_sensor_open), and it cost 50
+                    // samples a second on the UI thread for every app; the rotation it also tracked comes from
+                    // mRdeDisplayListener.
 
                     mSDLThread = new Thread(new SDLMain(), "SDLThread");
-                    if (mSurface != null) {
-                        mSurface.enableSensor(Sensor.TYPE_ACCELEROMETER, true);
-                    }
                     mSDLThread.start();
 
                     // No nativeResume(), don't signal Android_ResumeSem
@@ -1273,11 +1307,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         int orientation_landscape = -1;
         int orientation_portrait = -1;
 
-        if (w <= 1 || h <= 1) {
-            // Invalid width/height, ignore this request
-            return;
-        }
-
         /* If set, hint "explicitly controls which UI orientations are allowed". */
         if (hint.contains("LandscapeRight") && hint.contains("LandscapeLeft")) {
             orientation_landscape = ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE;
@@ -1301,6 +1330,21 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         boolean is_landscape_allowed = (orientation_landscape != -1);
         boolean is_portrait_allowed = (orientation_portrait != -1);
         int req; /* Requested orientation */
+
+        if (w <= 1 || h <= 1) {
+            // RDE: SDL ignored the request outright here ("invalid width/height").
+            // RDE creates its window before the surface has a size, so a
+            // "Portrait" hint never reached Android and the app rotated freely —
+            // measured on a Galaxy S23: requestedOrientation stayed UNSPECIFIED.
+            // When the hint alone decides (one family only), the size is not
+            // needed: apply it.
+            if (is_portrait_allowed != is_landscape_allowed) {
+                req = is_portrait_allowed ? orientation_portrait : orientation_landscape;
+                Log.v(TAG, "setOrientation() requestedOrientation=" + req + " (from the hint alone; no size yet) hint=" + hint);
+                mSingleton.setRequestedOrientation(req);
+            }
+            return;
+        }
 
         /* No valid hint, nothing is explicitly allowed */
         if (!is_portrait_allowed && !is_landscape_allowed) {
@@ -1404,6 +1448,19 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
      */
     public static Activity getContext() {
         return SDL.getContext();
+    }
+
+    /**
+     * RDE: what SDL's NATIVE side asks for (midGetContext). The activity when there
+     * is one; otherwise the application Context a process with no activity set
+     * with SDL.setAppContext — RDE's background job (com.rde.app.RdeBackground),
+     * which still needs SDL's asset reads and files dir. Two native paths need a
+     * real Activity (power info's registerReceiver, message boxes) and must not be
+     * used from such a process.
+     */
+    public static Context getContextOrApp() {
+        final Activity activity = SDL.getContext();
+        return activity != null ? activity : SDL.getAppContext();
     }
 
     /**
@@ -2294,6 +2351,15 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         /* Handle the initial path, if set */
         Uri initialPathUri = null;
+        String saveTitle = null;
+
+        /* RDE: a save's location that is not a content:// URI is the name offered for the new document
+           (rde_dialog_export_file gives the file's), the create-document picker's EXTRA_TITLE. Taken as an initial
+           URI, which a name is not, it was ignored and the picker offered a name of its own. */
+        if (type == SDL_FILEDIALOG_SAVEFILE && initialPath != null && !initialPath.isEmpty() && !initialPath.startsWith("content://")) {
+            saveTitle   = initialPath;
+            initialPath = null;
+        }
 
         if (initialPath != null && !initialPath.isEmpty()) {
             try {
@@ -2351,6 +2417,9 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         if (initialPathUri != null) {
             intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialPathUri);
+        }
+        if (saveTitle != null) {
+            intent.putExtra(Intent.EXTRA_TITLE, saveTitle);   /* RDE: see saveTitle above */
         }
 
         /* Handle a suggested filename when saving */
