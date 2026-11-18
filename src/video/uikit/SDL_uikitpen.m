@@ -208,6 +208,19 @@ void UIKit_HandlePenRelease(SDL_uikitview *view, UITouch *pencil)
     if (penId) {
         SDL_SendPenTouch(UIKit_GetEventTimestamp([pencil timestamp]), penId, window, false, false);
         UIKit_HandlePenAxesFromUITouch(view, pencil);
+        UIKit_HandlePenLeave(view);  // RDE: (see UIKit_HandlePenLeave)
+    }
+}
+
+// RDE: the pencil goes out of range. Upstream adds the pencil in range and never takes it out, so no
+// SDL_EVENT_PEN_PROXIMITY_OUT ever came: a pencil lifted on an iPad that cannot see it hover (most), or taken out of
+// a hover iPad's range, stayed in range, and an app kept hovering what it last pointed at. Sent as SDL's pending
+// proximity out, which the end of the event pump delivers unless the pencil moved first (a hover, a touch); a pencil
+// that hovers on after a lift, or lands as its hover ends, comes back in range with its next move.
+void UIKit_HandlePenLeave(SDL_uikitview *view)
+{
+    if (apple_pencil_id) {
+        SDL_SendPenProximity(0, apple_pencil_id, [view getSDLWindow], false, false);
     }
 }
 

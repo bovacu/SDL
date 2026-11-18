@@ -1766,10 +1766,22 @@ bool SDL_WaitEventTimeoutNS(SDL_Event *event, Sint64 timeoutNS)
 
 #ifdef SDL_PLATFORM_ANDROID
     for (;;) {
-        SDL_PumpEventsInternal(true);
+        // RDE: pumped WITHOUT the poll sentinel while nothing has arrived. Pushing the sentinel is an SDL_PushEvent,
+        // and on Android every push sends a wakeup (SDL_SendWakeupEvent: a LIFECYCLE_WAKE on the semaphore that
+        // Android_PumpEvents waits on), so the Android_PumpEvents below found the wakeup this pump had just sent and
+        // returned at once: this loop never slept, and a render-on-demand app on a still screen used 106% of a core
+        // (Galaxy Tab S6 Lite, 2026-10-19), with or without a timeout. Once something has arrived, the sentinel is put
+        // after it, as every pass did before, so a poll cycle still ends after the new events; that push's one wakeup
+        // is taken by the next pump. "Arrived" is counted by SDL_PeepEvents, which skips the sentinel: SDL_HasEvents
+        // counts it, and with event == NULL (a wait that leaves the event queued) nothing takes the sentinel out, so
+        // the loop would push it again and wake itself every pass, as before.
+        SDL_PumpEventsInternal(false);
 
-        if (SDL_PeepEvents(event, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) > 0) {
-            return true;
+        if (SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) > 0) {
+            SDL_PumpEventsInternal(true);
+            if (SDL_PeepEvents(event, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) > 0) {
+                return true;
+            }
         }
 
         Uint64 delay = -1;

@@ -267,7 +267,9 @@ extern int SDL_AppleTVRemoteOpenedAsJoystick;
 
         case UIGestureRecognizerStateEnded:
         case UIGestureRecognizerStateCancelled:
-            // we track touches elsewhere, so if a hover "ends" we'll deal with that there.
+            // RDE: the pencil left the hover range, or is landing (its touch brings it back in range): see
+            // UIKit_HandlePenLeave.
+            UIKit_HandlePenLeave(self);
             break;
 
         default:

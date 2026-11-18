@@ -601,6 +601,21 @@ static void SDLCALL SDL_HideHomeIndicatorHintChanged(void *userdata, const char 
     if (startTextInputMomentarily)
         SDL_StartTextInput(window);
 
+    // RDE: the composition in progress (a Japanese reading before it is converted, Korean jamo before the syllable
+    // closes) goes out as SDL's editing text, as Cocoa's setMarkedText sends it: without it, nothing showed in the
+    // app's field until the commit. Cleared when the marked text ends (committed, or deleted away).
+    static BOOL rde_marked_text_sent = NO;
+    if (textField.markedTextRange != nil) {
+        UITextRange *marked = textField.markedTextRange;
+        NSString *markedText = [textField textInRange:marked];
+        const NSInteger cursor = [textField offsetFromPosition:marked.start toPosition:textField.selectedTextRange.start];
+        SDL_SendEditingText([markedText UTF8String], (int)cursor, 0);
+        rde_marked_text_sent = YES;
+    } else if (rde_marked_text_sent) {
+        SDL_SendEditingText("", 0, 0);
+        rde_marked_text_sent = NO;
+    }
+
     if (textField.markedTextRange == nil) {
         if (isOTPMode && labs((NSInteger)textField.text.length - (NSInteger)committedText.length) != 1) {
             return;

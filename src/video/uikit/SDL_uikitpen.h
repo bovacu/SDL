@@ -29,6 +29,7 @@ extern bool UIKit_InitPen(SDL_VideoDevice *_this);
 extern void UIKit_HandlePenMotion(SDL_uikitview *view, UITouch *pencil);
 extern void UIKit_HandlePenPress(SDL_uikitview *view, UITouch *pencil);
 extern void UIKit_HandlePenRelease(SDL_uikitview *view, UITouch *pencil);
+extern void UIKit_HandlePenLeave(SDL_uikitview *view);  // RDE: the pencil goes out of range
 
 #if !defined(SDL_PLATFORM_TVOS)
 extern void UIKit_HandlePenHover(SDL_uikitview *view, UIHoverGestureRecognizer *recognizer) API_AVAILABLE(ios(13.0));

@@ -30,6 +30,22 @@
 // A lot of this is a simplified version of SDL_audio.c; if fixing stuff here,
 //  maybe check that file, too.
 
+#if defined(SDL_PLATFORM_IOS) && defined(SDL_CAMERA_DRIVER_COREMEDIA)
+// RDE: on iOS the CoreMedia driver (coremedia/SDL_camera_coremedia.m) is not in RDE's engine library: RDE's builder
+// links it only into an app that declares the camera ([ios] permissions = camera). Its AVCaptureDevice references are
+// what make App Store Connect demand NSCameraUsageDescription (ITMS-90683), and -ObjC would load it from the library
+// into every app. This weak stand-in is the driver of an app without it, and the real one replaces it at link time
+// when it is there: a driver that never starts, so SDL reports no camera, saying why.
+static bool RDE_COREMEDIA_NotLinked(SDL_CameraDriverImpl *impl)
+{
+    (void)impl;
+    return SDL_SetError("This app was built without the camera: declare it ([ios] permissions = camera).");
+}
+__attribute__((weak)) CameraBootStrap COREMEDIA_bootstrap = {
+    "coremedia", "SDL Apple CoreMedia camera driver (not linked)", RDE_COREMEDIA_NotLinked, false
+};
+#endif
+
 // Available camera drivers
 static const CameraBootStrap *const bootstrap[] = {
 #ifdef SDL_CAMERA_DRIVER_V4L2
