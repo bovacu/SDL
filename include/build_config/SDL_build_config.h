@@ -48,6 +48,9 @@
 #elif defined(SDL_PLATFORM_LINUX)
 /* RDE: Linux built without CMake, as RDE's builder builds SDL (SDL_build_config_linux.h). */
 #include "SDL_build_config_linux.h"
+#elif defined(SDL_PLATFORM_EMSCRIPTEN) && defined(SDL_RDE_BUILD)
+/* RDE: the web build's (SDL_build_config_emscripten.h says why it is written by hand) */
+#include "SDL_build_config_emscripten.h"
 #else
 /* This is a minimal configuration just to get SDL running on new platforms. */
 #include "SDL_build_config_minimal.h"
