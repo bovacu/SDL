@@ -2102,6 +2102,19 @@ static void WEBGPU_INTERNAL_GenerateBindGroupLayoutsForCurrentGraphicsBinds(WebG
     hash = WEBGPU_INTERNAL_GenFNV1aHash(hash, (void *)&entriesVert, sizeof(WebGPUBindGroupLayoutEntryType) * 1024);
     hash = WEBGPU_INTERNAL_GenFNV1aHash(hash, (void *)&entriesFrag, sizeof(WebGPUBindGroupLayoutEntryType) * 1024);
 
+    // The bound textures' view dimensions and sample counts are the layout's too: a texture_2d and a texture_2d_array of
+    // one sample type made one hash, so a pipeline kept a layout of the other dimension (and the bind group cache, keyed
+    // by this hash, handed one pipeline's bind group to another's).
+    for (int i = 0; i < MAX_TEXTURE_SAMPLERS_PER_STAGE; i++) {
+        const WebGPUTextureView *views[2] = { cmdBuf->vertexStageBinds.boundTextures[i], cmdBuf->fragmentStageBinds.boundTextures[i] };
+        for (int s = 0; s < 2; s++) {
+            if (views[s]) {
+                const Uint32 shape[3] = { (Uint32)s, (Uint32)SDLToWebGPU_TextureTypeToViewDimension[views[s]->parent->type], (Uint32)(views[s]->parent->sampleCount != SDL_GPU_SAMPLECOUNT_1) };
+                hash = WEBGPU_INTERNAL_GenFNV1aHash(hash, shape, sizeof(shape));
+            }
+        }
+    }
+
     if (cmdBuf->boundGraphicsPipeline->currentPipelineHash == hash && hash != 0xAAAA1BEE) {
         goto finish;
     }
@@ -4686,6 +4699,9 @@ static void WEBGPU_BeginRenderPass(SDL_GPUCommandBuffer *commandBuffer, const SD
     desc.label = (WGPUStringView){ NULL, 0 };
 
     wrapper->renderPassEncoder = wgpuCommandEncoderBeginRenderPass(wrapper->encoder, &desc);
+
+    // (a pass starts with nothing bound: what an earlier pass bound stays there across its pipeline binds only)
+    WEBGPU_INTERNAL_ClearRenderPassBindings(wrapper);
     wrapper->boundGraphicsPipeline = NULL;
     wrapper->hasBoundGraphicsPipeline = false;
 
@@ -4847,7 +4863,16 @@ static void WEBGPU_BindGraphicsPipeline(SDL_GPUCommandBuffer *renderPass, SDL_GP
     cmdBuf->boundGraphicsPipeline = (WebGPUGraphicsPipeline *)graphicsPipeline;
     cmdBuf->hasBoundGraphicsPipeline = false;
 
-    WEBGPU_INTERNAL_ClearRenderPassBindings(cmdBuf);
+    // What is bound stays bound across a pipeline bind, as SDL's other backends keep it (Vulkan marks its descriptor
+    // sets for renewal and keeps the resources): an app that bound a texture for one pipeline and draws the next with
+    // the same texture binds it once. Cleared here, the next pipeline drew with nothing bound and the wrong layout. Only
+    // what WebGPU needs again for the new pipeline's layout is made again: the bind groups, the buffers' binds.
+    cmdBuf->vertexStageBinds.samplerStorageBindGroupOutdated = true;
+    cmdBuf->vertexStageBinds.uniformBindGroupOutdated = true;
+    cmdBuf->fragmentStageBinds.samplerStorageBindGroupOutdated = true;
+    cmdBuf->fragmentStageBinds.uniformBindGroupOutdated = true;
+    cmdBuf->vertexStageBinds.shouldBindVertexBuffers = true;
+    cmdBuf->vertexStageBinds.shouldBindIndexBuffer = true;
 }
 
 static void WEBGPU_BindComputePipeline(SDL_GPUCommandBuffer *commandBuffer, SDL_GPUComputePipeline *computePipeline)
