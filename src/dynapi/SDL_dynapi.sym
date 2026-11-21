@@ -13,15 +13,6 @@ SDL3_0.0.0 {
     SDL_AddHintCallback;
     SDL_AddSurfaceAlternateImage;
     SDL_AddTimer;
-    SDL_AndroidBackButton;
-    SDL_AndroidGetActivity;
-    SDL_AndroidGetExternalStoragePath;
-    SDL_AndroidGetExternalStorageState;
-    SDL_AndroidGetInternalStoragePath;
-    SDL_AndroidGetJNIEnv;
-    SDL_AndroidRequestPermission;
-    SDL_AndroidSendMessage;
-    SDL_AndroidShowToast;
     SDL_AndroidGetNativeWindow;
     SDL_AddTimerNS;
     SDL_AddVulkanRenderSemaphores;
