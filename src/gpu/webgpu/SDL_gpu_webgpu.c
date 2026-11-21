@@ -4474,7 +4474,7 @@ static void WEBGPU_UploadToBuffer(SDL_GPUCommandBuffer *copyPass, const SDL_GPUT
 }
 
 // This'll eventually become a public function, but until PR #16249 is merged it'll be internal.
-static void WEBGPU_INTERNAL_CopyBufferToTexture(SDL_GPUCommandBuffer *copyPass, const SDL_GPUBufferLocation *source, const SDL_GPUTextureRegion *destination, bool cycle)
+static void WEBGPU_INTERNAL_CopyBufferToTexture(SDL_GPUCommandBuffer *copyPass, const SDL_GPUBufferLocation *source, Uint32 sourcePixelsPerRow, Uint32 sourceRowsPerLayer, const SDL_GPUTextureRegion *destination, bool cycle)
 {
     WebGPUCommandBuffer *cmdBuf = (WebGPUCommandBuffer *)copyPass;
     WGPUTexelCopyBufferInfo sourceInfo = { 0 };
@@ -4492,14 +4492,39 @@ static void WEBGPU_INTERNAL_CopyBufferToTexture(SDL_GPUCommandBuffer *copyPass, 
     }
 
     if (((WebGPUBufferContainer *)source->buffer)->shouldPseudomap) {
+        // A pseudo-mapped transfer buffer is CPU memory: the upload is queue.writeTexture straight from it, which takes
+        // the source's own row pitch, whatever it is (SDL_GPUTextureTransferInfo's pixels_per_row and rows_per_layer;
+        // 0, the region's own), and needs no staging copy. Through the GPU buffer instead, a region whose rows are not
+        // 256-byte multiples went by row copies whose offsets and sizes must be multiples of 4, and the writeBuffer before
+        // them too: a 14-pixel-wide R8 glyph (RDE's text atlas) met neither, and the page stopped there.
         WebGPUBufferContainer *sourceBuffer = (WebGPUBufferContainer *)source->buffer;
+        const SDL_GPUTextureFormat format = ((WebGPUTextureContainer *)destination->texture)->activeTexture->format;
+        const Uint32 rowPixels = sourcePixelsPerRow ? sourcePixelsPerRow : destination->w;
+        const Uint32 rows = sourceRowsPerLayer ? sourceRowsPerLayer : destination->h;
+        const Uint32 sourceBytesPerRow = BytesPerRow(ALIGN_VALUE(rowPixels, blockWidth), format);
+        const Uint32 sourceRows = (rows + blockHeight - 1) / blockHeight;
+        const Uint64 dataSize = (Uint64)sourceBytesPerRow * sourceRows * SDL_max(destination->d, 1);
 
-        if (source->offset > sourceBuffer->size) {
-            SDL_assert_release(!"Offset is greater than buffer size!");
+        (void)bytesPerRowNotAligned;
+        if (source->offset + dataSize > sourceBuffer->size) {
+            SDL_SetError("Texture upload reads past its transfer buffer (offset %u, %u bytes, buffer %u)", (unsigned)source->offset, (unsigned)dataSize, (unsigned)sourceBuffer->size);
+            return;
         }
 
-        wgpuQueueWriteBuffer(cmdBuf->queue, sourceBuffer->activeBuffer->buffer, source->offset,
-                             sourceBuffer->pseudoMappedRange + source->offset, SDL_max((Uint64)bytesPerRowNotAligned * ((destination->h + blockHeight - 1) / blockHeight), 4));
+        WGPUTexelCopyTextureInfo writeInfo = {
+            .aspect = WGPUTextureAspect_All,
+            .texture = ((WebGPUTextureContainer *)destination->texture)->activeTexture->texture,
+            .mipLevel = destination->mip_level,
+            .origin = (WGPUOrigin3D){ destination->x, destination->y, destination->z + destination->layer },
+        };
+        WGPUTexelCopyBufferLayout writeLayout = {
+            .offset = 0,
+            .bytesPerRow = sourceBytesPerRow,
+            .rowsPerImage = sourceRows,
+        };
+        wgpuQueueWriteTexture(cmdBuf->queue, &writeInfo, (Uint8 *)sourceBuffer->pseudoMappedRange + source->offset, (size_t)dataSize, &writeLayout,
+                              &(WGPUExtent3D){ ALIGN_VALUE(destination->w, blockWidth), ALIGN_VALUE(destination->h, blockHeight), SDL_max(destination->d, 1) });
+        return;
     }
 
     sourceInfo = (WGPUTexelCopyBufferInfo){
@@ -4575,6 +4600,7 @@ static void WEBGPU_UploadToTexture(SDL_GPUCommandBuffer *copyPass, const SDL_GPU
                                             .buffer = (SDL_GPUBuffer *)source->transfer_buffer,
                                             .offset = source->offset,
                                         },
+                                        source->pixels_per_row, source->rows_per_layer,
                                         destination, cycle);
 }
 
