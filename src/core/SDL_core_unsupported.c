@@ -170,7 +170,7 @@ bool SDL_ShowAndroidToast(const char *message, int duration, int gravity, int xo
     (void)yoffset;
     return SDL_Unsupported();
 }
-SDL_DECLSPEC void *SDLCALL SDL_AndroidGetNativeWindow(void);
+
 void *SDL_AndroidGetNativeWindow(void)
 {
     SDL_Unsupported();
