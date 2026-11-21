@@ -5037,7 +5037,7 @@ static void WEBGPU_INTERNAL_BindQueuedGraphicsResources(WebGPUCommandBuffer *cmd
                                                 cmdBuf->vertexStageBinds.boundIndexBuffer.buffer->buffer,
                                                 cmdBuf->vertexStageBinds.indexFormat,
                                                 cmdBuf->vertexStageBinds.boundIndexBuffer.offset,
-                                                cmdBuf->vertexStageBinds.boundIndexBuffer.buffer->size);
+                                                WGPU_WHOLE_SIZE);
         }
     }
 
