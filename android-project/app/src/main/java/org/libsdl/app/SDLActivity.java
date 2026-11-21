@@ -2394,15 +2394,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         /* Handle the initial path, if set */
         Uri initialPathUri = null;
-        String saveTitle = null;
-
-        /* RDE: a save's location that is not a content:// URI is the name offered for the new document
-           (rde_dialog_export_file gives the file's), the create-document picker's EXTRA_TITLE. Taken as an initial
-           URI, which a name is not, it was ignored and the picker offered a name of its own. */
-        if (type == SDL_FILEDIALOG_SAVEFILE && initialPath != null && !initialPath.isEmpty() && !initialPath.startsWith("content://")) {
-            saveTitle   = initialPath;
-            initialPath = null;
-        }
 
         if (initialPath != null && !initialPath.isEmpty()) {
             try {
@@ -2460,9 +2451,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         if (initialPathUri != null) {
             intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialPathUri);
-        }
-        if (saveTitle != null) {
-            intent.putExtra(Intent.EXTRA_TITLE, saveTitle);   /* RDE: see saveTitle above */
         }
 
         /* Handle a suggested filename when saving */
