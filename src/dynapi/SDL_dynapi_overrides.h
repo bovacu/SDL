@@ -1318,6 +1318,7 @@
 #define SDL_HasSVE2 SDL_HasSVE2_REAL
 #define SDL_GamepadHasCapSense SDL_GamepadHasCapSense_REAL
 #define SDL_GetGamepadCapSense SDL_GetGamepadCapSense_REAL
+#define SDL_WGPU_CreateSurface SDL_WGPU_CreateSurface_REAL
 #define SDL_aligned_alloc_zero SDL_aligned_alloc_zero_REAL
 #define SDL_wcstoul SDL_wcstoul_REAL
 #define SDL_wcstoll SDL_wcstoll_REAL
@@ -1354,3 +1355,4 @@
 #define SDL_GetCachePath SDL_GetCachePath_REAL
 #define SDL_SetRenderLogicalPresentationRect SDL_SetRenderLogicalPresentationRect_REAL
 #define SDL_IsGooglePlayOnPC SDL_IsGooglePlayOnPC_REAL
+#define SDL_WGPU_DestroySurface SDL_WGPU_DestroySurface_REAL
