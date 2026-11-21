@@ -3489,12 +3489,25 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
         .module = fragmentShader->shader,
     };
 
-    WGPUVertexBufferLayout *vertexBufferLayouts = SDL_calloc(pipeline->createInfo.vertex_input_state.num_vertex_buffers, sizeof(WGPUVertexBufferLayout));
+    // A vertex buffer's layout goes at its SLOT in WebGPU's buffers array, which is what SetVertexBuffer binds by and what
+    // the attributes name (buffer_slot), not at its place in the description list: a pipeline that reads slots 0 and 2
+    // (a skinned mesh's positions and its skin, its tangents unread) describes two buffers, and the second's attributes
+    // were looked for under slot 1 and dropped ("vertex attribute slot 6 ... is not present in the VertexState"). A slot
+    // no description names is a hole (no attributes, step mode undefined: null in the JS API).
+    Uint32 vertexBufferCount = 0;
+    for (int i = 0; i < pipeline->createInfo.vertex_input_state.num_vertex_buffers; i++) {
+        const Uint32 slot = pipeline->createInfo.vertex_input_state.vertex_buffer_descriptions[i].slot;
+        vertexBufferCount = SDL_max(vertexBufferCount, slot + 1);
+    }
+
+    WGPUVertexBufferLayout *vertexBufferLayouts = SDL_calloc(SDL_max(vertexBufferCount, 1), sizeof(WGPUVertexBufferLayout));
 
     for (int i = 0; i < pipeline->createInfo.vertex_input_state.num_vertex_buffers; i++) {
-        vertexBufferLayouts[i].stepMode = SDLToWebGPU_VertexInputRate[pipeline->createInfo.vertex_input_state.vertex_buffer_descriptions[i].input_rate];
-        vertexBufferLayouts[i].arrayStride = pipeline->createInfo.vertex_input_state.vertex_buffer_descriptions[i].pitch;
-        vertexBufferLayouts[i].nextInChain = NULL;
+        const SDL_GPUVertexBufferDescription *description = &pipeline->createInfo.vertex_input_state.vertex_buffer_descriptions[i];
+        WGPUVertexBufferLayout *layout = &vertexBufferLayouts[description->slot];
+        layout->stepMode = SDLToWebGPU_VertexInputRate[description->input_rate];
+        layout->arrayStride = description->pitch;
+        layout->nextInChain = NULL;
 
         WGPUVertexAttribute *attributes = SDL_calloc(MAX_VERTEX_ATTRIBUTES, sizeof(WGPUVertexAttribute));
         Uint32 attributeCount = 0;
@@ -3503,7 +3516,7 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
         for (int j = 0; j < pipeline->createInfo.vertex_input_state.num_vertex_attributes; j++) {
             const SDL_GPUVertexAttribute *attr = &pipeline->createInfo.vertex_input_state.vertex_attributes[j];
 
-            if (pipeline->createInfo.vertex_input_state.vertex_attributes[j].buffer_slot == i) {
+            if (attr->buffer_slot == description->slot) {
                 attributes[currentOffset].offset = attr->offset;
                 attributes[currentOffset].format = SDLToWebGPU_VertexFormat[attr->format];
                 attributes[currentOffset].nextInChain = NULL;
@@ -3513,12 +3526,12 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
             }
         }
 
-        vertexBufferLayouts[i].attributeCount = attributeCount;
-        vertexBufferLayouts[i].attributes = attributes;
+        layout->attributeCount = attributeCount;
+        layout->attributes = attributes;
     }
 
     WGPUVertexState vertexState = {
-        .bufferCount = pipeline->createInfo.vertex_input_state.num_vertex_buffers,
+        .bufferCount = vertexBufferCount,
         .buffers = vertexBufferLayouts,
         .constantCount = 0,
         .constants = NULL,
@@ -3587,7 +3600,7 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
     pipeline->pipeline = wgpuDeviceCreateRenderPipeline(renderer->device, &pipelineDesc);
     wgpuPipelineLayoutRelease(pipelineLayout);
 
-    for (int i = 0; i < pipeline->createInfo.vertex_input_state.num_vertex_buffers; i++) {
+    for (Uint32 i = 0; i < vertexBufferCount; i++) {
         SDL_free((void *)vertexBufferLayouts[i].attributes);
     }
 
