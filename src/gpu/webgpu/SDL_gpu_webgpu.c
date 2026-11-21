@@ -772,6 +772,9 @@ typedef enum WebGPUQueuedDestroyType
 typedef struct WebGPUBindGroupCacheKey
 {
     WGPUShaderStage stage;
+    // The bound pipeline's layout (its entries' hash): the same resources bound under two layouts (a texture_2d and a
+    // texture_2d_array, one binding or two) are two bind groups, and WebGPU refuses one set under the other's layout.
+    Uint32 layoutHash;
 
     Uint64 boundSamplersIDs[MAX_TEXTURE_SAMPLERS_PER_STAGE];
     Uint64 boundTexturesIDs[MAX_TEXTURE_SAMPLERS_PER_STAGE];
@@ -2530,6 +2533,7 @@ static WebGPUBindGroupCacheKey WEBGPU_INTERNAL_GenerateKeyForCurrentBinds(WebGPU
         }
 
         result.stage = WGPUShaderStage_Vertex;
+        result.layoutHash = cmdBuf->boundGraphicsPipeline ? cmdBuf->boundGraphicsPipeline->currentPipelineHash : 0;
         break;
     }
     case WEBGPU_BINDGROUP_VERTEXUNIFORMS:
@@ -2553,6 +2557,7 @@ static WebGPUBindGroupCacheKey WEBGPU_INTERNAL_GenerateKeyForCurrentBinds(WebGPU
         }
 
         result.stage = WGPUShaderStage_Fragment;
+        result.layoutHash = cmdBuf->boundGraphicsPipeline ? cmdBuf->boundGraphicsPipeline->currentPipelineHash : 0;
         break;
     }
     case WEBGPU_BINDGROUP_FRAGMENTUNIFORMS:
@@ -2576,6 +2581,7 @@ static WebGPUBindGroupCacheKey WEBGPU_INTERNAL_GenerateKeyForCurrentBinds(WebGPU
         }
 
         result.stage = WGPUShaderStage_Compute;
+        result.layoutHash = cmdBuf->boundComputePipeline ? cmdBuf->boundComputePipeline->currentPipelineHash : 0;
         break;
     }
     case WEBGPU_BINDGROUP_COMPUTEREADWRITESTORAGE:
@@ -2589,6 +2595,7 @@ static WebGPUBindGroupCacheKey WEBGPU_INTERNAL_GenerateKeyForCurrentBinds(WebGPU
         }
 
         result.stage = WGPUShaderStage_Compute;
+        result.layoutHash = cmdBuf->boundComputePipeline ? cmdBuf->boundComputePipeline->currentPipelineHash : 0;
         break;
     }
     case WEBGPU_BINDGROUP_COMPUTEUNIFORMS:
