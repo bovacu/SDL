@@ -6571,6 +6571,16 @@ void *SDL_Metal_GetLayer(SDL_MetalView view)
     }
 }
 
+bool SDL_WGPU_CreateSurface(SDL_Window *window, WGPUInstance instance, WGPUSurface *surface)
+{
+    return _this->WGPU_CreateSurface(_this, window, instance, surface);
+}
+
+void SDL_WGPU_DestroySurface(WGPUSurface surface)
+{
+    return _this->WGPU_DestroySurface(surface);
+}
+
 #if defined(SDL_VIDEO_DRIVER_X11) || defined(SDL_VIDEO_DRIVER_WAYLAND) || defined(SDL_VIDEO_DRIVER_EMSCRIPTEN)
 const char *SDL_GetCSSCursorName(SDL_SystemCursor id, const char **fallback_name)
 {
