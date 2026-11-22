@@ -698,6 +698,10 @@ typedef struct WebGPURenderer
     SDL_AtomicInt numSubmissions;
     SDL_AtomicInt nextBindableResourceID;
 
+    // The shader modules whose compilation messages are still to come (WEBGPU_INTERNAL_RequestCompilationInfo): the
+    // device's destroy waits for them.
+    SDL_AtomicInt pendingCompilationInfos;
+
     /**
      * How big can a buffer get until pseudo-mapping is disallowed due to memory usage concerns?
      */
@@ -1345,6 +1349,77 @@ WEBGPU_INTERNAL_UncapturedErrorCallback(WGPUDevice const *device, WGPUErrorType 
     if (((WebGPURenderer *)renderer)->debugMode) {
         SDL_assert_release(!"Uncaptured WebGPU error, message has been logged to SDL_LOG_CATEGORY_GPU");
     }
+}
+
+/**
+ * A shader module's compilation messages, logged with the shader's name.
+ *
+ * WebGPU makes a module from any code: one its compiler refuses is an invalid module and a validation error that
+ * names it by its label alone ("Shader '' validation error", Firefox's whole report), then every pipeline made with
+ * it is invalid too. Why it was refused, each message with its line and column, is the module's compilation info,
+ * which is asked for here for every module made. Each message is logged with the shader's name and stage: an error
+ * at SDL's ERROR priority (it is the refusal), a warning at WARN, the rest at INFO.
+ *
+ * The answer comes later, when the browser's promise resolves: the request's record (the name, copied) is freed by
+ * its callback, and the device's destroy waits for every request still out (pendingCompilationInfos), so none is
+ * answered into a freed renderer, nor left allocated at the end.
+ */
+typedef struct WebGPUCompilationRequest
+{
+    WebGPURenderer *renderer;
+    const char *stage;
+    char name[1]; // (the shader's name, allocated to its length)
+} WebGPUCompilationRequest;
+
+static void WEBGPU_INTERNAL_CompilationInfoCallback(WGPUCompilationInfoRequestStatus status, struct WGPUCompilationInfo const *compilationInfo, void *requestData, void *unused)
+{
+    WebGPUCompilationRequest *request = (WebGPUCompilationRequest *)requestData;
+    if (status == WGPUCompilationInfoRequestStatus_Success && compilationInfo != NULL) {
+        for (size_t i = 0; i < compilationInfo->messageCount; i += 1) {
+            const WGPUCompilationMessage *message = &compilationInfo->messages[i];
+            const SDL_LogPriority priority = message->type == WGPUCompilationMessageType_Error ? SDL_LOG_PRIORITY_ERROR : message->type == WGPUCompilationMessageType_Warning ? SDL_LOG_PRIORITY_WARN
+                                                                                                                                                                             : SDL_LOG_PRIORITY_INFO;
+            const char *kind = message->type == WGPUCompilationMessageType_Error ? "error" : message->type == WGPUCompilationMessageType_Warning ? "warning"
+                                                                                                                                                 : "note";
+            const int length = message->message.data != NULL ? (int)(message->message.length == WGPU_STRLEN ? SDL_strlen(message->message.data) : message->message.length) : 0;
+            if (message->lineNum > 0) {
+                SDL_LogMessage(SDL_LOG_CATEGORY_GPU, priority, "WebGPU shader '%s' (%s): %s at line %u, column %u: %.*s", request->name, request->stage, kind,
+                               (unsigned int)message->lineNum, (unsigned int)message->linePos, length, length > 0 ? message->message.data : "");
+            } else {
+                SDL_LogMessage(SDL_LOG_CATEGORY_GPU, priority, "WebGPU shader '%s' (%s): %s: %.*s", request->name, request->stage, kind,
+                               length, length > 0 ? message->message.data : "");
+            }
+        }
+    }
+    SDL_AtomicDecRef(&request->renderer->pendingCompilationInfos);
+    SDL_free(request);
+}
+
+static void WEBGPU_INTERNAL_RequestCompilationInfo(WebGPURenderer *renderer, WGPUShaderModule module, const char *name, SDL_GPUShaderStage stage, bool compute)
+{
+    if (module == NULL) {
+        return;
+    }
+    if (name == NULL || name[0] == '\0') {
+        name = "unnamed";
+    }
+    const size_t nameLength = SDL_strlen(name);
+    WebGPUCompilationRequest *request = SDL_malloc(sizeof(*request) + nameLength);
+    if (request == NULL) {
+        return;
+    }
+    request->renderer = renderer;
+    request->stage = compute ? "compute" : stage == SDL_GPU_SHADERSTAGE_VERTEX ? "vertex"
+                                                                                : "fragment";
+    SDL_memcpy(request->name, name, nameLength + 1);
+    SDL_AtomicIncRef(&renderer->pendingCompilationInfos);
+    wgpuShaderModuleGetCompilationInfo(module, (WGPUCompilationInfoCallbackInfo){
+                                                   .callback = WEBGPU_INTERNAL_CompilationInfoCallback,
+                                                   .mode = WGPUCallbackMode_AllowSpontaneous,
+                                                   .nextInChain = NULL,
+                                                   .userdata1 = request,
+                                                   .userdata2 = NULL,
+                                               });
 }
 
 static inline Uint32 WEBGPU_INTERNAL_GetTextureViewIndex(Uint32 layer, Uint32 level, Uint32 numMips)
@@ -3502,6 +3577,7 @@ static SDL_GPUShader *WEBGPU_CreateShader(
 
     desc.nextInChain = &source.chain;
     shader->shader = wgpuDeviceCreateShaderModule(((WebGPURenderer *)driverData)->device, &desc);
+    WEBGPU_INTERNAL_RequestCompilationInfo((WebGPURenderer *)driverData, shader->shader, debugName, createinfo->stage, false);
 
     shader->entrypoint = SDL_strdup(createinfo->entrypoint);
     shader->stage = createinfo->stage;
@@ -3880,7 +3956,7 @@ static void WEBGPU_INTERNAL_EnsureComputePipelineExists(WebGPURenderer *renderer
     shaderSource.chain.sType = WGPUSType_ShaderSourceWGSL;
     shaderSource.code = (WGPUStringView){ (char *)pipeline->createInfo.code, pipeline->createInfo.code_size };
 
-    shaderDesc.label = (WGPUStringView){ NULL, 0 };
+    shaderDesc.label = WEBGPU_INTERNAL_CharPtrToWebGPUStringView(pipelineDebugName);
     shaderDesc.nextInChain = &shaderSource.chain;
 
     shader = wgpuDeviceCreateShaderModule(renderer->device, &shaderDesc);
@@ -3889,6 +3965,7 @@ static void WEBGPU_INTERNAL_EnsureComputePipelineExists(WebGPURenderer *renderer
         SDL_assert_release(!"Failed to create shader module for compute pipeline!");
         return;
     }
+    WEBGPU_INTERNAL_RequestCompilationInfo(renderer, shader, pipelineDebugName, 0, true);
 
     pipelineLayoutEntries = SDL_calloc(3, sizeof(*pipelineLayoutEntries));
     pipelineLayoutEntries[0] = pipeline->bindGroupLayouts.samplerStorageBindGroupLayout;
@@ -5548,6 +5625,11 @@ static void WEBGPU_DestroyDevice(SDL_GPUDevice *device)
 
     while (renderer->queuedDestroyCount > 0 || renderer->submittedCommandBufferCount > 0) {
         WEBGPU_INTERNAL_HandlePendingDestroys(renderer);
+        WEBGPU_INTERNAL_Spin();
+    }
+
+    // (the compilation messages still to come: their callbacks read the renderer and free their requests)
+    while (SDL_GetAtomicInt(&renderer->pendingCompilationInfos) > 0) {
         WEBGPU_INTERNAL_Spin();
     }
 
