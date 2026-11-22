@@ -102,7 +102,24 @@ typedef struct tagTHREADNAME_INFO
 } THREADNAME_INFO;
 #pragma pack(pop)
 
-static LONG NTAPI EmptyVectoredExceptionHandler(EXCEPTION_POINTERS *info)
+// The handler below is first in the process's list while a thread names itself, so it also sees every other thread's
+// first-chance exceptions in that time. AddressSanitizer on Windows maps its shadow memory from such faults, in a handler
+// of its own further down the list, most of all while a new thread starts (its whole stack's shadow is cleared then).
+// Checked by ASan, this handler's read of that thread's exception record touched shadow not mapped yet, which faulted
+// again into this handler, deeper each time, until the thread's stack was gone: a program that started several threads
+// at once died with no report. So ASan never checks it.
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define SDL_THREAD_NAME_HANDLER_UNCHECKED __attribute__((no_sanitize("address")))
+#endif
+#elif defined(_MSC_VER) && defined(__SANITIZE_ADDRESS__)
+#define SDL_THREAD_NAME_HANDLER_UNCHECKED __declspec(no_sanitize_address)
+#endif
+#ifndef SDL_THREAD_NAME_HANDLER_UNCHECKED
+#define SDL_THREAD_NAME_HANDLER_UNCHECKED
+#endif
+
+SDL_THREAD_NAME_HANDLER_UNCHECKED static LONG NTAPI EmptyVectoredExceptionHandler(EXCEPTION_POINTERS *info)
 {
     if (info != NULL && info->ExceptionRecord != NULL && info->ExceptionRecord->ExceptionCode == SDL_DEBUGGER_NAME_EXCEPTION_CODE) {
         return EXCEPTION_CONTINUE_EXECUTION;
