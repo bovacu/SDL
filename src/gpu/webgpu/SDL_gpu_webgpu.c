@@ -702,6 +702,11 @@ typedef struct WebGPURenderer
     // device's destroy waits for them.
     SDL_AtomicInt pendingCompilationInfos;
 
+    // The windows claimed and not yet released: the device's destroy releases them, as the other backends' do.
+    SDL_Window **claimedWindows;
+    Uint32 claimedWindowCount;
+    Uint32 claimedWindowCapacity;
+
     /**
      * How big can a buffer get until pseudo-mapping is disallowed due to memory usage concerns?
      */
@@ -3448,6 +3453,9 @@ static bool WEBGPU_ClaimWindow(SDL_GPURenderer *renderer, SDL_Window *window)
     // We'll configure the surface right away since creating a surface doesn't
     // automatically configure it in WebGPU. (I think. Don't quote me on that.)
     WEBGPU_INTERNAL_ConfigureSurfaceIfNeeded((WebGPURenderer *)renderer, windowData);
+
+    WebGPURenderer *webgpuRenderer = (WebGPURenderer *)renderer;
+    WEBGPU_INTERNAL_InsertElementIntoArray(webgpuRenderer->claimedWindows, webgpuRenderer->claimedWindowCapacity, webgpuRenderer->claimedWindowCount, SDL_Window *, window);
     return true;
 }
 
@@ -5610,11 +5618,21 @@ static SDL_GPUFence *WEBGPU_SubmitAndAcquireFence(SDL_GPUCommandBuffer *commandB
     return (SDL_GPUFence *)WEBGPU_INTERNAL_CreateFence(queue);
 }
 
+static void WEBGPU_ReleaseWindow(SDL_GPURenderer *driverData, SDL_Window *window);
+
 static void WEBGPU_DestroyDevice(SDL_GPUDevice *device)
 
 {
     WebGPURenderer *renderer = (WebGPURenderer *)device->driverData;
     WEBGPU_Wait(device->driverData);
+
+    // The windows still claimed, released as the Vulkan and D3D12 devices release theirs (an app may destroy the device
+    // first, and its windows with SDL's video after): each surface unconfigured and let go, its window's data freed.
+    for (Sint32 i = (Sint32)renderer->claimedWindowCount - 1; i >= 0; i -= 1) {
+        WEBGPU_ReleaseWindow((SDL_GPURenderer *)renderer, renderer->claimedWindows[i]);
+    }
+    SDL_free(renderer->claimedWindows);
+    renderer->claimedWindows = NULL;
 
     renderer->destroyingSelf = true;
 
@@ -5660,10 +5678,26 @@ static void WEBGPU_ReleaseWindow(SDL_GPURenderer *driverData, SDL_Window *window
         return;
     }
 
+    // The surface unconfigured before it is let go. On the web it is the canvas's context, which outlives the window:
+    // SDL's Emscripten driver cannot remove a canvas, so a window's destroy resizes it to nothing, and a context still
+    // configured was configured again at that size by Firefox, whose errors (a texture of zero width) came after the
+    // page had exited: the device's error handler then called into a runtime that was gone, and the page aborted.
+    if (windowData->surfaceWidth != 0 || windowData->surfaceHeight != 0) {
+        wgpuSurfaceUnconfigure(windowData->surface);
+    }
     SDL_WGPU_DestroySurface(windowData->surface);
     SDL_ClearProperty(window->props, WINDOW_PROPERTY_DATA);
 
     SDL_free(windowData);
+
+    WebGPURenderer *renderer = (WebGPURenderer *)driverData;
+    for (Uint32 i = 0; i < renderer->claimedWindowCount; i += 1) {
+        if (renderer->claimedWindows[i] == window) {
+            renderer->claimedWindows[i] = renderer->claimedWindows[renderer->claimedWindowCount - 1];
+            renderer->claimedWindowCount -= 1;
+            break;
+        }
+    }
 }
 
 static void WEBGPU_DownloadFromTexture(SDL_GPUCommandBuffer *commandBuffer, const SDL_GPUTextureRegion *source, const SDL_GPUTextureTransferInfo *destination)
