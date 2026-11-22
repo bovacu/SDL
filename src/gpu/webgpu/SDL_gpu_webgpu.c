@@ -2511,6 +2511,17 @@ static void WEBGPU_INTERNAL_HandlePendingDestroys(WebGPURenderer *renderer)
     WEBGPU_INTERNAL_CheckSubmittedCommandBuffers(renderer);
     WEBGPU_INTERNAL_TrimBindGroupCache(renderer);
 
+    // While the device destroys itself every resource is released whatever its count (below), but only in a round with
+    // no submitted command buffer left in the queue: releasing one gives back the references it holds on the textures
+    // and buffers it used, and the queue keeps the order things were queued in (the command buffers after the resources
+    // a frame released, CheckSubmittedCommandBuffers' just above), so a texture forced out first was written to, freed,
+    // by the release of a command buffer that had used it: the heap broken, and the page aborted at a later free.
+    bool commandBuffersQueued = false;
+    for (int i = 0; renderer->destroyingSelf && i < renderer->queuedDestroyCount; i++) {
+        const WebGPUQueuedDestroy *queued = renderer->queuedDestroys[i];
+        commandBuffersQueued = commandBuffersQueued || (queued != NULL && queued->type == WEBGPU_QUEUED_DESTROY_SUBMITTED_COMMAND_BUFFER);
+    }
+
     if (renderer->queuedDestroys != NULL && renderer->queuedDestroyCount > 0) {
         for (int i = 0; i < renderer->queuedDestroyCount; i++) {
             WebGPUQueuedDestroy *current = renderer->queuedDestroys[i];
@@ -2536,7 +2547,7 @@ static void WEBGPU_INTERNAL_HandlePendingDestroys(WebGPURenderer *renderer)
             // The device going away (WEBGPU_DestroyDevice, after its wait for every submitted command buffer): nothing can
             // use a resource any more, whatever its count says. A count that never came back to 0 held the device's end in
             // its loop for good outside debug mode (an app whose resources a compute or copy pass had bound: a 3D game).
-            if (renderer->destroyingSelf) {
+            if (renderer->destroyingSelf && !commandBuffersQueued) {
                 forciblyDestroy = true;
             }
 
