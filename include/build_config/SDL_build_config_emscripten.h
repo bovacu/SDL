@@ -87,8 +87,15 @@
 #define HAVE_WCSTOL 1
 #define HAVE_STRLEN 1
 #define HAVE_STRNLEN 1
+/* RDE: SDL's own strlcpy and strlcat in an AddressSanitizer build. musl's strlcpy copies a word at a time,
+   reading up to three bytes past its source's end (never past its page: harmless), and Emscripten's
+   AddressSanitizer C library, which keeps word-at-a-time reads out of strlen, stpcpy, memchr and memcmp, keeps
+   strlcpy's: the first SDL_strlcat of a short literal stopped the page as an overflow (strlcat copies with
+   strlcpy). SDL's are a byte at a time. */
+#if !defined(__SANITIZE_ADDRESS__)
 #define HAVE_STRLCPY 1
 #define HAVE_STRLCAT 1
+#endif
 #define HAVE_STRPBRK 1
 #define HAVE_INDEX 1
 #define HAVE_RINDEX 1
