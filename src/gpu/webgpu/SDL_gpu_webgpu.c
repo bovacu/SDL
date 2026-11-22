@@ -4450,8 +4450,11 @@ static void WEBGPU_GenerateMipmaps(SDL_GPUCommandBuffer *commandBuffer, SDL_GPUT
     WebGPUCommandBuffer *cmdBuf = (WebGPUCommandBuffer *)commandBuffer;
     WebGPUTexture *texture = ((WebGPUTextureContainer *)_texture)->activeTexture;
 
-    if (texture->type != SDL_GPU_TEXTURETYPE_2D) {
-        SDL_LogError(SDL_LOG_CATEGORY_GPU, "GenerateMipmaps currently only supports non-array 2D textures!");
+    // A 2D texture, a 2D array, a cube or an array of cubes: each layer's levels made from its level 0, a layer's blit
+    // reading it as the type it is (SDL_GPU_BlitCommon's shaders for each) and writing one layer of the temporary. A
+    // 3D texture's levels halve its depth too, which a blit per layer cannot do.
+    if (texture->type == SDL_GPU_TEXTURETYPE_3D) {
+        SDL_LogError(SDL_LOG_CATEGORY_GPU, "GenerateMipmaps does not support 3D textures yet!");
         return;
     }
 
@@ -4464,9 +4467,10 @@ static void WEBGPU_GenerateMipmaps(SDL_GPUCommandBuffer *commandBuffer, SDL_GPUT
                                                                                                   .num_levels = wgpuTextureGetMipLevelCount(texture->texture),
                                                                                                   .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
                                                                                               });
-    Uint32 currentSizeX = wgpuTextureGetWidth(texture->texture);
-    Uint32 currentSizeY = wgpuTextureGetHeight(texture->texture);
     for (int i = 0; i < wgpuTextureGetDepthOrArrayLayers(texture->texture); i++) {
+        // (each layer from level 0's size: kept across layers, the second layer's blits were the first's last sizes)
+        Uint32 currentSizeX = wgpuTextureGetWidth(texture->texture);
+        Uint32 currentSizeY = wgpuTextureGetHeight(texture->texture);
         for (int j = 1; j < wgpuTextureGetMipLevelCount(texture->texture); j++) {
             SDL_GPUBlitRegion source = {
                 .texture = _texture,
