@@ -2453,6 +2453,13 @@ static void WEBGPU_INTERNAL_HandlePendingDestroys(WebGPURenderer *renderer)
                 forciblyDestroy = true;
             }
 
+            // The device going away (WEBGPU_DestroyDevice, after its wait for every submitted command buffer): nothing can
+            // use a resource any more, whatever its count says. A count that never came back to 0 held the device's end in
+            // its loop for good outside debug mode (an app whose resources a compute or copy pass had bound: a 3D game).
+            if (renderer->destroyingSelf) {
+                forciblyDestroy = true;
+            }
+
             switch (current->type) {
             case WEBGPU_QUEUED_DESTROY_INVALID:
                 break;
