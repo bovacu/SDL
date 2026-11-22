@@ -4276,6 +4276,9 @@ static void WEBGPU_INTERNAL_ReleaseTextureContainer(WebGPURenderer *renderer, We
     for (int i = 0; i < container->textureCount; i++) {
         WEBGPU_INTERNAL_ReleaseTexture(renderer, container->textures[i]);
     }
+    // The copy of its create info's properties WEBGPU_CreateTexture made (a swapchain texture's is 0), as the other
+    // backends destroy theirs: kept, every texture made left a property group behind until SDL_Quit.
+    SDL_DestroyProperties(container->header.info.props);
     SDL_free(container->textures);
     SDL_free(container);
     container = NULL;
