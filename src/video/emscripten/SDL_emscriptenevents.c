@@ -1012,6 +1012,9 @@ static void Emscripten_prep_pointer_event_callbacks(void)
     }, sizeof (Emscripten_PointerEvent));
 }
 
+// (the pointer handlers make Emscripten's deferred calls: its JSEvents)
+EM_JS_DEPS(pointerdeferred, "$JSEvents");
+
 static void Emscripten_set_pointer_event_callbacks(SDL_WindowData *data)
 {
     Emscripten_prep_pointer_event_callbacks();
@@ -1046,6 +1049,13 @@ static void Emscripten_set_pointer_event_callbacks(SDL_WindowData *data)
                 {
                     _Emscripten_HandlePointerGeneric(SDL3.JSVarToCPtr(data), d);
                     _SDL_free(d);
+                }
+                // A press or a release is a user's gesture: what was asked outside one and deferred to the next
+                // (a fullscreen that SDL_SetWindowFullscreen left pending, a pointer lock) is made now, in it.
+                // Emscripten makes its deferred calls only in the handlers it registered itself (the keys', the
+                // wheel's), and these are SDL's own listeners, so without this only a key ever made them.
+                if ((event.type === "pointerdown" || event.type === "pointerup") && JSEvents.runDeferredCalls) {
+                    JSEvents.runDeferredCalls();
                 }
             };
 
