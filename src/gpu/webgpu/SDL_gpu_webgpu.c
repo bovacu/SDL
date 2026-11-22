@@ -3944,7 +3944,11 @@ static SDL_GPUComputePipeline *WEBGPU_CreateComputePipeline(SDL_GPURenderer *dev
     char *entrypoint = NULL;
     SDL_PropertiesID props = SDL_CreateProperties();
 
-    code = SDL_strdup((char *)createInfo->code);
+    // The code is code_size bytes of WGSL, with no terminator of its own (an app's shader embedded as a byte array ends
+    // at its last byte): SDL_strdup read on past it until some zero byte, and copied what it met on the way.
+    code = SDL_malloc(createInfo->code_size + 1);
+    SDL_memcpy(code, createInfo->code, createInfo->code_size);
+    code[createInfo->code_size] = '\0';
     entrypoint = SDL_strdup((char *)createInfo->entrypoint);
 
     SDL_CopyProperties(createInfo->props, props);
