@@ -4424,7 +4424,12 @@ static void WEBGPU_GenerateMipmaps(SDL_GPUCommandBuffer *commandBuffer, SDL_GPUT
         }
     }
 
-    WEBGPU_INTERNAL_ReleaseTextureContainer(cmdBuf->renderer, (WebGPUTextureContainer *)renderTexture);
+    // Queued, as a texture SDL_ReleaseGPUTexture releases is, not released at once: this command buffer tracks the
+    // temporary (the blit into it and the copies out of it raised its count, and the buffer keeps its pointer), and
+    // its release lowers that count when the buffer retires, a frame or more from now. Released here, that decrement
+    // wrote into a texture freed a frame before, memory something else then owned (RDE's web page broke its heap a
+    // few scenes in). The queue frees it once the count is back to 0.
+    WEBGPU_INTERNAL_QueueTextureContainerForRelease(cmdBuf->renderer, (WebGPUTextureContainer *)renderTexture);
 }
 
 static SDL_GPUBuffer *WEBGPU_CreateBuffer(
