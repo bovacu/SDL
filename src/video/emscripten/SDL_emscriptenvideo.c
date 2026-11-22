@@ -727,7 +727,10 @@ static SDL_FullscreenResult Emscripten_SetWindowFullscreen(SDL_VideoDevice *_thi
 
         EmscriptenFullscreenChangeEvent fsevent;
         if (emscripten_get_fullscreen_status(&fsevent) == EMSCRIPTEN_RESULT_SUCCESS) {
-            if ((fullscreen == SDL_FULLSCREEN_OP_ENTER) == fsevent.isFullscreen) {
+            // An update (SDL_SetWindowFullscreenMode on a fullscreen window) is there already too: a page has no
+            // display modes to change. Taken as an enter, it asked the browser for fullscreen again, deferred to the
+            // next gesture, and left a change in progress that refused every leave after it.
+            if ((fullscreen != SDL_FULLSCREEN_OP_LEAVE) == fsevent.isFullscreen) {
                 return SDL_FULLSCREEN_SUCCEEDED;  // already there.
             }
         }
