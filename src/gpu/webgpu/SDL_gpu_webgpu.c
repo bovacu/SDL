@@ -2308,10 +2308,13 @@ static void WEBGPU_INTERNAL_GenerateBindGroupLayoutsForCurrentComputeBinds(WebGP
                 .visibility = WGPUShaderStage_Compute,
             };
 
-            // if the texture format doesn't support simu read-write, we'll fall back to write-only
+            // Read-write where every device allows it, the r32 formats; write-only for the rest. The layout's access must be
+            // the shader's, and a shader that runs on every device declares read_write only there: the WGSL a texture never
+            // read is made with (RDE's translator, tools/spirv_to_wgsl, writes `write` for any other format it never loads).
+            // Choosing by the device instead (read-write with texture-formats-tier2) refused such a shader where tier 2 is.
+            const WGPUTextureFormat rwFormat = storageTextureEntry.storageTexture.format;
             storageTextureEntry.storageTexture.access =
-                WEBGPU_INTERNAL_TextureFormatSupportsStorageAccess(
-                    cmdBuf->renderer, storageTextureEntry.storageTexture.format, WGPUStorageTextureAccess_ReadWrite)
+                (rwFormat == WGPUTextureFormat_R32Float || rwFormat == WGPUTextureFormat_R32Uint || rwFormat == WGPUTextureFormat_R32Sint)
                     ? WGPUStorageTextureAccess_ReadWrite
                     : WGPUStorageTextureAccess_WriteOnly;
 
