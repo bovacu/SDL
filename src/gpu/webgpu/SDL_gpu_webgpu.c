@@ -1027,6 +1027,32 @@ static WebGPUSampledBinding WEBGPU_INTERNAL_SampledBinding(const WebGPUTextureVi
     return result;
 }
 
+// A read-only storage texture's layout entry (SDL_GPU's graphics storage textures, and compute's read-only ones): a
+// SAMPLED texture with no sampler, as the shaders declare it. HLSL reads such a texture as a Texture2D (an SRV) with
+// Load, which SPIR-V types as a sampled image and Tint as texture_2d<f32>, not texture_storage_2d<..., read>; SDL's
+// Vulkan backend binds it as a sampled image for the same reason. A storage texture entry made every such shader's
+// pipeline refuse ("Binding type in the shader (texture) doesn't match the type in the layout (storageTexture)"):
+// Slug's curve and band textures, a compute pass's froxels. Its sample type is the format's, unfilterable for a
+// float one (no sampler reads it: a float32 format needs no feature then), its dimension the texture's.
+static WGPUBindGroupLayoutEntry WEBGPU_INTERNAL_ReadOnlyStorageTextureEntry(const WebGPUTextureView *textureView, Uint32 binding, WGPUShaderStage visibility)
+{
+    WGPUTextureSampleType sampleType = WebGPUTextureFormatToSampleType(SDLToWebGPU_TextureFormat[textureView->parent->format]);
+    if (sampleType == WGPUTextureSampleType_Float) {
+        sampleType = WGPUTextureSampleType_UnfilterableFloat;
+    }
+    WGPUBindGroupLayoutEntry entry = {
+        .binding = binding,
+        .texture = {
+            .multisampled = false,
+            .nextInChain = NULL,
+            .sampleType = sampleType,
+            .viewDimension = SDLToWebGPU_TextureTypeToViewDimension[textureView->parent->type],
+        },
+        .visibility = visibility,
+    };
+    return entry;
+}
+
 typedef struct WebGPUFence
 {
     WGPUFutureWaitInfo future;
@@ -2061,30 +2087,14 @@ static void WEBGPU_INTERNAL_GenerateBindGroupLayoutsForCurrentGraphicsBinds(WebG
         WebGPUTextureView *textureViewFrag = cmdBuf->fragmentStageBinds.boundStorageTextures[i];
 
         if (textureViewVert) {
-            WGPUBindGroupLayoutEntry storageTextureEntry = {
-                .binding = offsetVert++,
-                .storageTexture = {
-                    .access = WGPUStorageTextureAccess_ReadOnly,
-                    .format = SDLToWebGPU_TextureFormat[textureViewVert->parent->format],
-                    .viewDimension = SDLToWebGPU_TextureTypeToViewDimension[textureViewVert->parent->type],
-                },
-                .visibility = WGPUShaderStage_Vertex,
-            };
+            WGPUBindGroupLayoutEntry storageTextureEntry = WEBGPU_INTERNAL_ReadOnlyStorageTextureEntry(textureViewVert, offsetVert++, WGPUShaderStage_Vertex);
 
             entriesVert[entriesVertOffset++] = WEBGPU_BIND_GROUP_LAYOUT_ENTRY_TYPE_STORAGE_TEXTURE;
             WEBGPU_INTERNAL_InsertElementIntoArray(samplerEntriesVert, samplerEntryVertCapacity, samplerEntryCountVertex, WGPUBindGroupLayoutEntry, storageTextureEntry);
         }
 
         if (textureViewFrag) {
-            WGPUBindGroupLayoutEntry storageTextureEntry = {
-                .binding = offsetFrag++,
-                .storageTexture = {
-                    .access = WGPUStorageTextureAccess_ReadOnly,
-                    .format = SDLToWebGPU_TextureFormat[textureViewFrag->parent->format],
-                    .viewDimension = SDLToWebGPU_TextureTypeToViewDimension[textureViewFrag->parent->type],
-                },
-                .visibility = WGPUShaderStage_Fragment,
-            };
+            WGPUBindGroupLayoutEntry storageTextureEntry = WEBGPU_INTERNAL_ReadOnlyStorageTextureEntry(textureViewFrag, offsetFrag++, WGPUShaderStage_Fragment);
 
             entriesFrag[entriesFragOffset++] = WEBGPU_BIND_GROUP_LAYOUT_ENTRY_TYPE_STORAGE_TEXTURE;
             WEBGPU_INTERNAL_InsertElementIntoArray(samplerEntriesFrag, samplerEntryFragCapacity, samplerEntryCountFragment, WGPUBindGroupLayoutEntry, storageTextureEntry);
@@ -2139,6 +2149,17 @@ static void WEBGPU_INTERNAL_GenerateBindGroupLayoutsForCurrentGraphicsBinds(WebG
         for (int s = 0; s < 2; s++) {
             if (views[s]) {
                 const Uint32 shape[3] = { (Uint32)s, (Uint32)SDLToWebGPU_TextureTypeToViewDimension[views[s]->parent->type], (Uint32)(views[s]->parent->sampleCount != SDL_GPU_SAMPLECOUNT_1) };
+                hash = WEBGPU_INTERNAL_GenFNV1aHash(hash, shape, sizeof(shape));
+            }
+        }
+    }
+    // (and a read-only storage texture's dimension and sample type: WEBGPU_INTERNAL_ReadOnlyStorageTextureEntry's)
+    for (int i = 0; i < MAX_STORAGE_TEXTURES_PER_STAGE; i++) {
+        const WebGPUTextureView *views[2] = { cmdBuf->vertexStageBinds.boundStorageTextures[i], cmdBuf->fragmentStageBinds.boundStorageTextures[i] };
+        for (int s = 0; s < 2; s++) {
+            if (views[s]) {
+                const WGPUBindGroupLayoutEntry entry = WEBGPU_INTERNAL_ReadOnlyStorageTextureEntry(views[s], 0, WGPUShaderStage_None);
+                const Uint32 shape[3] = { (Uint32)(s + 2), (Uint32)entry.texture.viewDimension, (Uint32)entry.texture.sampleType };
                 hash = WEBGPU_INTERNAL_GenFNV1aHash(hash, shape, sizeof(shape));
             }
         }
@@ -2236,15 +2257,7 @@ static void WEBGPU_INTERNAL_GenerateBindGroupLayoutsForCurrentComputeBinds(WebGP
         WebGPUTextureView *textureView = cmdBuf->computeStageBinds.boundReadOnlyStorageTextures[i];
 
         if (textureView) {
-            WGPUBindGroupLayoutEntry storageTextureEntry = {
-                .binding = offset++,
-                .storageTexture = {
-                    .access = WGPUStorageTextureAccess_ReadOnly,
-                    .format = SDLToWebGPU_TextureFormat[textureView->parent->format],
-                    .viewDimension = SDLToWebGPU_TextureTypeToViewDimension[textureView->parent->type],
-                },
-                .visibility = WGPUShaderStage_Compute,
-            };
+            WGPUBindGroupLayoutEntry storageTextureEntry = WEBGPU_INTERNAL_ReadOnlyStorageTextureEntry(textureView, offset++, WGPUShaderStage_Compute);
 
             WEBGPU_INTERNAL_InsertElementIntoArray(samplerEntries, samplerEntryCapacity, samplerEntryCount, WGPUBindGroupLayoutEntry, storageTextureEntry);
             entriesHashStuff[entriesOffset++] = WEBGPU_BIND_GROUP_LAYOUT_ENTRY_TYPE_STORAGE_TEXTURE;
@@ -2321,6 +2334,29 @@ static void WEBGPU_INTERNAL_GenerateBindGroupLayoutsForCurrentComputeBinds(WebGP
     }
 
     hash = WEBGPU_INTERNAL_GenFNV1aHash(hash, (void *)&entriesHashStuff, sizeof(WebGPUBindGroupLayoutEntryType) * 1024);
+    // (the textures' shapes are the layout's too, as the graphics layout's hash has them: a sampled texture's dimension
+    // and sample type, a read-only storage texture's, a read-write one's format and dimension)
+    for (int i = 0; i < MAX_TEXTURE_SAMPLERS_PER_STAGE; i++) {
+        const WebGPUTextureView *view = cmdBuf->computeStageBinds.boundTextures[i];
+        if (view) {
+            const WebGPUSampledBinding sampled = WEBGPU_INTERNAL_SampledBinding(view, cmdBuf->computeStageBinds.boundSamplers[i]);
+            const Uint32 shape[3] = { 0u, (Uint32)SDLToWebGPU_TextureTypeToViewDimension[view->parent->type], (Uint32)sampled.sampleType };
+            hash = WEBGPU_INTERNAL_GenFNV1aHash(hash, shape, sizeof(shape));
+        }
+    }
+    for (int i = 0; i < MAX_STORAGE_TEXTURES_PER_STAGE; i++) {
+        const WebGPUTextureView *readOnly = cmdBuf->computeStageBinds.boundReadOnlyStorageTextures[i];
+        const WebGPUTextureView *readWrite = cmdBuf->computeStageBinds.boundReadWriteStorageTextures[i];
+        if (readOnly) {
+            const WGPUBindGroupLayoutEntry entry = WEBGPU_INTERNAL_ReadOnlyStorageTextureEntry(readOnly, 0, WGPUShaderStage_None);
+            const Uint32 shape[3] = { 1u, (Uint32)entry.texture.viewDimension, (Uint32)entry.texture.sampleType };
+            hash = WEBGPU_INTERNAL_GenFNV1aHash(hash, shape, sizeof(shape));
+        }
+        if (readWrite) {
+            const Uint32 shape[3] = { 2u, (Uint32)SDLToWebGPU_TextureTypeToViewDimension[readWrite->parent->type], (Uint32)SDLToWebGPU_TextureFormat[readWrite->parent->format] };
+            hash = WEBGPU_INTERNAL_GenFNV1aHash(hash, shape, sizeof(shape));
+        }
+    }
 
     if (cmdBuf->boundComputePipeline->currentPipelineHash == hash && hash != 0xAAA1ABEE) {
         goto finish;
