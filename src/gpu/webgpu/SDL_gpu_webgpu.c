@@ -3018,6 +3018,8 @@ static WebGPUTextureView *WEBGPU_INTERNAL_CreateTextureView(WebGPURenderer *rend
         WGPUTextureViewDescriptor depthDesc = desc;
         depthDesc.aspect = WGPUTextureAspect_DepthOnly;
         depthDesc.usage = WGPUTextureUsage_TextureBinding;
+        // (the view's format is its aspect's: the depth format alone)
+        depthDesc.format = format == WGPUTextureFormat_Depth32FloatStencil8 ? WGPUTextureFormat_Depth32Float : WGPUTextureFormat_Depth24Plus;
         result->depthView = wgpuTextureCreateView(texture->texture, &depthDesc);
     }
 
