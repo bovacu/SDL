@@ -625,6 +625,9 @@ static WGPUTextureSampleType WebGPUTextureFormatToSampleType(WGPUTextureFormat f
     case WGPUTextureFormat_Depth16Unorm:
     case WGPUTextureFormat_Depth24Plus:
     case WGPUTextureFormat_Depth32Float:
+    // (a depth-stencil texture is sampled through its depth-only view: WebGPUTextureView.depthView)
+    case WGPUTextureFormat_Depth24PlusStencil8:
+    case WGPUTextureFormat_Depth32FloatStencil8:
         // Note that since we moved Float32Filterable to the needed features array, we'll always assume that float32 is filterable.
         return WGPUTextureSampleType_UnfilterableFloat;
     default:
@@ -939,6 +942,10 @@ struct WebGPUBufferContainer
 typedef struct WebGPUTextureView
 {
     WGPUTextureView view;
+    // A depth-stencil texture's view of its depth alone, what a shader samples it through (WebGPU refuses a view of
+    // both aspects in a bind group: "Multiple aspects (Depth|Stencil) selected"), NULL for every other format
+    // (WEBGPU_INTERNAL_BoundView).
+    WGPUTextureView depthView;
     WebGPUTexture *parent;
 
     Uint64 identifier;
@@ -2685,6 +2692,12 @@ static WebGPUBindGroupCacheKey WEBGPU_INTERNAL_GenerateKeyForCurrentBinds(WebGPU
     return result;
 }
 
+// The view a bind group binds for a bound texture: a depth-stencil texture's depth-only one (WebGPUTextureView.depthView).
+static WGPUTextureView WEBGPU_INTERNAL_BoundView(const WebGPUTextureView *textureView)
+{
+    return textureView->depthView ? textureView->depthView : textureView->view;
+}
+
 static WebGPUBindGroup *WEBGPU_INTERNAL_CreateBindGroup(WebGPUCommandBuffer *cmdBuf, WebGPUBindGroupType type, WebGPUBindGroupCacheKey key)
 {
     WebGPUBindGroup *result = NULL;
@@ -2710,7 +2723,7 @@ static WebGPUBindGroup *WEBGPU_INTERNAL_CreateBindGroup(WebGPUCommandBuffer *cmd
                 continue;
             }
 
-            entries[offset].textureView = textureBind->view;
+            entries[offset].textureView = WEBGPU_INTERNAL_BoundView(textureBind);
             entries[offset].binding = offset;
             offset++;
 
@@ -2727,7 +2740,7 @@ static WebGPUBindGroup *WEBGPU_INTERNAL_CreateBindGroup(WebGPUCommandBuffer *cmd
                 continue;
             }
 
-            entries[offset].textureView = textureBind->view;
+            entries[offset].textureView = WEBGPU_INTERNAL_BoundView(textureBind);
             entries[offset].binding = offset;
             offset++;
         }
@@ -2767,7 +2780,7 @@ static WebGPUBindGroup *WEBGPU_INTERNAL_CreateBindGroup(WebGPUCommandBuffer *cmd
                 continue;
             }
 
-            entries[offset].textureView = textureBind->view;
+            entries[offset].textureView = WEBGPU_INTERNAL_BoundView(textureBind);
             entries[offset].binding = offset;
             offset++;
 
@@ -2784,7 +2797,7 @@ static WebGPUBindGroup *WEBGPU_INTERNAL_CreateBindGroup(WebGPUCommandBuffer *cmd
                 continue;
             }
 
-            entries[offset].textureView = textureBind->view;
+            entries[offset].textureView = WEBGPU_INTERNAL_BoundView(textureBind);
             entries[offset].binding = offset;
             offset++;
         }
@@ -2825,7 +2838,7 @@ static WebGPUBindGroup *WEBGPU_INTERNAL_CreateBindGroup(WebGPUCommandBuffer *cmd
                 continue;
             }
 
-            entries[offset].textureView = textureBind->view;
+            entries[offset].textureView = WEBGPU_INTERNAL_BoundView(textureBind);
             entries[offset].binding = offset;
             offset++;
 
@@ -2842,7 +2855,7 @@ static WebGPUBindGroup *WEBGPU_INTERNAL_CreateBindGroup(WebGPUCommandBuffer *cmd
                 continue;
             }
 
-            entries[offset].textureView = textureBind->view;
+            entries[offset].textureView = WEBGPU_INTERNAL_BoundView(textureBind);
             entries[offset].binding = offset;
             offset++;
         }
@@ -2871,7 +2884,7 @@ static WebGPUBindGroup *WEBGPU_INTERNAL_CreateBindGroup(WebGPUCommandBuffer *cmd
                 continue;
             }
 
-            entries[offset].textureView = textureBind->view;
+            entries[offset].textureView = WEBGPU_INTERNAL_BoundView(textureBind);
             entries[offset].binding = offset;
             offset++;
         }
@@ -2998,6 +3011,12 @@ static WebGPUTextureView *WEBGPU_INTERNAL_CreateTextureView(WebGPURenderer *rend
     result->identifier = SDL_AtomicIncRef(&renderer->nextBindableResourceID);
     result->view = wgpuTextureCreateView(texture->texture, &desc);
     result->parent = texture;
+    if (IsStencilFormat(texture->format) && (usages & WGPUTextureUsage_TextureBinding) != 0) {
+        WGPUTextureViewDescriptor depthDesc = desc;
+        depthDesc.aspect = WGPUTextureAspect_DepthOnly;
+        depthDesc.usage = WGPUTextureUsage_TextureBinding;
+        result->depthView = wgpuTextureCreateView(texture->texture, &depthDesc);
+    }
 
     return result;
 }
@@ -4153,6 +4172,9 @@ static void WEBGPU_INTERNAL_ReleaseBuffer(WebGPURenderer *renderer, WebGPUBuffer
 static void WEBGPU_INTERNAL_ReleaseTextureView(WebGPURenderer *renderer, WebGPUTextureView *view)
 {
     wgpuTextureViewRelease(view->view);
+    if (view->depthView) {
+        wgpuTextureViewRelease(view->depthView);
+    }
     SDL_free(view);
     view = NULL;
 }
