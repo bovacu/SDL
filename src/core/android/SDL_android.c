@@ -959,10 +959,18 @@ JNIEXPORT int JNICALL SDL_JAVA_INTERFACE(nativeRunMain)(JNIEnv *env, jclass cls,
     SDL_main_func sdlmain = NULL;
     void *library_handle = NULL;
 
+#ifndef SDL_RDE_BUILD
     extern int main(int argc, char **argv) __attribute__((weak));
 
     // try to get sdlmain from static linking
     sdlmain = (SDL_main_func) main;
+#else
+    // RDE: never from static linking. RDE's libSDL3.so is SDL and the engine in one library, and the engine's own entry
+    // (the function rde_run hands SDL_RunApp, engine/src/rde.c) is named SDL_main. Here `main` reads SDL_main
+    // (SDL_main.h's #define, through SDL_internal.h), so the weak reference bound to the engine's entry, never to the
+    // app's in libmain.so: every app started the engine with no rde_run (no config path, no callbacks) and died at its
+    // first callback, a NULL on_init. The app's entry is the one looked up below, by name, in its own library.
+#endif
 
     // load the main function from user shared library
     if (!sdlmain) {
