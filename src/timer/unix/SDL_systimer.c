@@ -61,12 +61,21 @@
 
 static bool checked_monotonic_time = false;
 static bool has_monotonic_time = false;
+#ifdef HAVE_CLOCK_GETTIME
+// RDE: the clock read, SDL_MONOTONIC_CLOCK's or, where the system refuses that, CLOCK_MONOTONIC. Emscripten's
+// clock_gettime takes CLOCK_MONOTONIC (performance.now(): microseconds) but refuses CLOCK_MONOTONIC_RAW, which its
+// headers define, so every page fell back to gettimeofday (Date.now(): whole milliseconds) for every tick.
+static clockid_t monotonic_clock = SDL_MONOTONIC_CLOCK;
+#endif
 
 static void CheckMonotonicTime(void)
 {
 #ifdef HAVE_CLOCK_GETTIME
     struct timespec value;
     if (clock_gettime(SDL_MONOTONIC_CLOCK, &value) == 0) {
+        has_monotonic_time = true;
+    } else if (clock_gettime(CLOCK_MONOTONIC, &value) == 0) {
+        monotonic_clock = CLOCK_MONOTONIC;
         has_monotonic_time = true;
     }
 #elif defined(SDL_PLATFORM_APPLE)
@@ -88,7 +97,7 @@ Uint64 SDL_GetPerformanceCounter(void)
 #ifdef HAVE_CLOCK_GETTIME
         struct timespec now;
 
-        clock_gettime(SDL_MONOTONIC_CLOCK, &now);
+        clock_gettime(monotonic_clock, &now);
         ticks = now.tv_sec;
         ticks *= SDL_NS_PER_SECOND;
         ticks += now.tv_nsec;
