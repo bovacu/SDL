@@ -43,7 +43,12 @@
 #include "TargetConditionals.h"
 #endif
 
-#if defined(SDL_PLATFORM_PRIVATE) // probably not useful on private platforms.
+// RDE: the SDL that RDL's command-line programs link statically (librdl's archive of it). Such a program's SDL is its
+// own, never another SDL put in its place, which is what the dynamic API is for, and its jump table would keep every SDL
+// function in the program whatever it calls.
+#if defined(SDL_RDE_STATIC)
+#define SDL_DYNAMIC_API 0
+#elif defined(SDL_PLATFORM_PRIVATE) // probably not useful on private platforms.
 #define SDL_DYNAMIC_API 0
 #elif defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE // probably not useful on iOS.
 #define SDL_DYNAMIC_API 0
